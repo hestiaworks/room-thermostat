@@ -1,4 +1,4 @@
-"""room_thermostat.link / unlink: the boiler links to this module (heating-modules contract)."""
+"""room_thermostat.link / unlink: the boiler and underfloor heating link to this module (heating-modules contract)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
 
-LINKABLE = ("ebus_boiler",)
+LINKABLE = {"ebus_boiler": "boiler_link", "underfloor_heating": "ufh_link"}
 
 
 @callback
@@ -20,12 +20,15 @@ def async_register_link_services(hass: HomeAssistant, hub: ConfigEntry) -> None:
         if call.data["domain"] not in LINKABLE:
             raise ServiceValidationError(f"Room Thermostat links only to {', '.join(LINKABLE)}")
         store = hass.data[DOMAIN]["store"]
-        await store.async_update_house({"boiler_link": {"entry_id": call.data["entry_id"], "version": call.data["version"]}})
+        field = LINKABLE[call.data["domain"]]
+        await store.async_update_house({field: {"entry_id": call.data["entry_id"], "version": call.data["version"]}})
         version = (await async_get_integration(hass, DOMAIN)).version
         return {"entry_id": hub.entry_id, "version": str(version)}
 
     async def unlink(call: ServiceCall) -> dict:
-        await hass.data[DOMAIN]["store"].async_update_house({"boiler_link": None})
+        field = LINKABLE.get(call.data["domain"])
+        if field:
+            await hass.data[DOMAIN]["store"].async_update_house({field: None})
         return {"unlinked": call.data["domain"]}
 
     hass.services.async_register(DOMAIN, "link", link, schema=vol.Schema({

@@ -50,7 +50,7 @@ async def test_link_stores_boiler_entry(hass):
     entry, _ = await house(hass)
     response = await link(hass)
     assert response["entry_id"] == entry.entry_id
-    assert response["version"] == "0.17.0"
+    assert response["version"] == "0.18.0"
     assert hass.data[DOMAIN]["store"].house.boiler_link == {"entry_id": "boiler", "version": "0.1.0"}
 
 
@@ -130,3 +130,22 @@ async def test_unlink_clears_the_link(hass):
     await link(hass)
     await hass.services.async_call(DOMAIN, "unlink", {"domain": "ebus_boiler"}, blocking=True, return_response=True)
     assert hass.data[DOMAIN]["store"].house.boiler_link is None
+
+
+async def test_link_accepts_underfloor_heating(hass):
+    entry, _room = await house(hass)
+    reply = await hass.services.async_call(
+        DOMAIN, "link", {"domain": "underfloor_heating", "entry_id": "ufh", "version": "0.1.0"},
+        blocking=True, return_response=True)
+    assert reply["entry_id"] == entry.entry_id
+    assert hass.data[DOMAIN]["store"].house.ufh_link == {"entry_id": "ufh", "version": "0.1.0"}
+
+
+async def test_unlink_underfloor_leaves_the_boiler(hass):
+    await house(hass)
+    await link(hass)
+    await hass.services.async_call(DOMAIN, "link", {"domain": "underfloor_heating", "entry_id": "ufh", "version": "0.1.0"},
+                                   blocking=True, return_response=True)
+    await hass.services.async_call(DOMAIN, "unlink", {"domain": "underfloor_heating"}, blocking=True, return_response=True)
+    h = hass.data[DOMAIN]["store"].house
+    assert h.ufh_link is None and h.boiler_link is not None
