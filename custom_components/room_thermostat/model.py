@@ -7,6 +7,7 @@ describing one badly is something that can be checked without a running house.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
@@ -27,6 +28,7 @@ from .const import (
     DEFAULT_SEASON_DWELL_HOURS,
     DEFAULT_SEASON_OVERRIDE,
     DEFAULT_VALVE_TRAVEL,
+    STRATEGY_GATED,
     STRATEGY_PASSTHROUGH,
 )
 
@@ -142,3 +144,124 @@ def room_problems(data: dict[str, Any], *, own_entity_ids: set[str]) -> dict[str
         # A room that can neither heat nor cool is a thermometer.
         return {"base": "no_devices"}
     return {}
+
+
+# What each refusal key above means, in words that name the way out, and the
+# field the page should mark. "base" is the model's word for a problem with the
+# room as a whole; the way out of the only one there is, is to add a heater.
+PROBLEM_TEXT = {
+    ("name", "required"): "Give the room a name.",
+    ("temperature_sensor", "required"):
+        "Choose a temperature sensor. The room is controlled against it.",
+    ("cooler", "own_entity"):
+        "That is one of this integration's own entities. A room set to drive it would drive itself.",
+    ("base", "no_devices"):
+        "A room that can neither heat nor cool is a thermometer. Give it an air conditioner, a heater, or both.",
+}
+PROBLEM_FIELD = {"base": "heaters"}
+
+
+def _number(value: Any) -> float | None:
+    """The value as a finite number, or None. True is not a number here."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _ranged(
+    data: dict[str, Any], limits: dict[str, tuple[float, float, str]]
+) -> dict[str, str]:
+    for field, (low, high, words) in limits.items():
+        if field not in data:
+            continue
+        value = _number(data[field])
+        if value is None:
+            return {field: f"{words} must be a number."}
+        if not low <= value <= high:
+            return {field: f"{words} must be between {low:g} and {high:g}."}
+    return {}
+
+
+# Wide on purpose: these refuse nonsense, not taste. The page has its own,
+# narrower limits and checks them before it asks.
+_ROOM_NUMBERS = {
+    "heat_cold_tolerance": (0, 5, "How far below target heating starts"),
+    "heat_hot_tolerance": (0, 5, "How far above target heating stops"),
+    "cool_cold_tolerance": (0, 5, "How far above target cooling starts"),
+    "cool_hot_tolerance": (0, 5, "How far below target cooling stops"),
+    "heat_min_on": (0, 86400, "The minimum heating run"),
+    "heat_min_off": (0, 86400, "The minimum heating rest"),
+    "cool_min_on": (0, 86400, "The minimum cooling run"),
+    "cool_min_off": (0, 86400, "The minimum cooling rest"),
+    "valve_travel": (0, 3600, "The valve travel time"),
+    "parked_setpoint": (5, 35, "The parked setpoint"),
+    "frost_temperature": (0, 20, "Frost protection"),
+}
+
+
+def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
+    """What is wrong with a room's settings, field to a sentence.
+
+    Separate from room_problems, whose answers are keys the config flow
+    translates: these only ever reach the page.
+    """
+    problems = _ranged(data, _ROOM_NUMBERS)
+    if problems:
+        return problems
+    for field, words in (
+        ("allow_ac_heat", "Heat with the air conditioner"),
+        ("offset_correction", "Correct the unit's setpoint"),
+    ):
+        if field in data and not isinstance(data[field], bool):
+            return {field: f"{words} must be on or off."}
+    if data.get("cooling_strategy", STRATEGY_PASSTHROUGH) not in (
+        STRATEGY_PASSTHROUGH, STRATEGY_GATED,
+    ):
+        return {"cooling_strategy": "The cooling strategy must be pass-through or gating."}
+    controls = data.get("visible_controls")
+    if controls is not None and (
+        not isinstance(controls, (list, tuple)) or any(c not in CONTROLS for c in controls)
+    ):
+        return {"visible_controls": "Choose controls from the list."}
+    return {}
+
+
+def room_refusal(
+    data: dict[str, Any], *, own_entity_ids: set[str]
+) -> tuple[str, str] | None:
+    """The first thing wrong with a room, as (field, sentence), or None."""
+    problems = room_problems(data, own_entity_ids=own_entity_ids)
+    for field, key in problems.items():
+        words = PROBLEM_TEXT.get((field, key), "This cannot be saved.")
+        return PROBLEM_FIELD.get(field, field), words
+    for field, words in room_setting_problems(data).items():
+        return field, words
+    return None
+
+
+_HOUSE_NUMBERS = {
+    "damping_hours": (1, 168, "The averaging time"),
+    "season_dwell_hours": (0, 72, "How long a crossing must hold"),
+    "heat_limit": (-20, 30, "The heating season limit"),
+    "heat_limit_hysteresis": (0, 10, "The heating season margin"),
+    "cool_limit": (-20, 45, "The cooling season limit"),
+    "cool_limit_hysteresis": (0, 10, "The cooling season margin"),
+    "heat_override": (0, 15, "How far below target a room heats anyway"),
+    "cool_override": (0, 15, "How far above target a room cools anyway"),
+}
+
+
+def house_refusal(data: dict[str, Any]) -> tuple[str, str] | None:
+    """The first thing wrong with the house's settings, as (field, sentence)."""
+    source = data.get("outdoor_sensor")
+    if source is not None and (
+        not isinstance(source, str)
+        or " " in source
+        or source.count(".") != 1
+        or source.startswith(".")
+        or source.endswith(".")
+    ):
+        return "outdoor_sensor", "Choose the outdoor sensor from the list."
+    for field, words in _ranged(data, _HOUSE_NUMBERS).items():
+        return field, words
+    return None

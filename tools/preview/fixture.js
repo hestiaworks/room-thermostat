@@ -1,17 +1,23 @@
 /**
- * A house to draw, with no Home Assistant behind it.
+ * A house to draw, with no Home Assistant behind it, for tools/preview/preview.mjs.
  *
  * Three rooms — one out of season, one heating, one cooling — and enough
  * history for both charts, because a chart with no data looks fine and a
  * chart with real data is where the layout falls over.
+ *
+ * A plain script, not a module: it sets window.PREVIEW_HASS, the same shape
+ * the boiler and underfloor heating previews use, so one set of tools drives
+ * all three pages.
  */
+(() => {
 
-export const ROOMS = [
+const ROOMS = [
   {
     id: "living-room", name: "Living Room",
     temperature_sensor: "sensor.living_room_temp",
     humidity_sensor: "sensor.living_room_humidity",
     cooler: "climate.living_room_ac", heaters: [], inverted_heaters: [],
+    visible_controls: ["fan_mode", "swing_mode", "swing_horizontal_mode", "preset_mode"],
     cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
     cool_min_on: 900, cool_min_off: 900,
@@ -23,6 +29,7 @@ export const ROOMS = [
     id: "bedroom", name: "Bedroom",
     temperature_sensor: "sensor.bedroom_temp", humidity_sensor: "sensor.bedroom_humidity",
     cooler: "climate.bedroom_ac", heaters: ["valve.bedroom"], inverted_heaters: [],
+    visible_controls: ["fan_mode", "swing_mode"],
     cooling_strategy: "passthrough", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
     cool_min_on: 900, cool_min_off: 900,
@@ -34,6 +41,7 @@ export const ROOMS = [
     id: "office", name: "Office Thermostat",
     temperature_sensor: "sensor.office_temp", humidity_sensor: null,
     cooler: "climate.office_ac", heaters: ["valve.office"], inverted_heaters: [],
+    visible_controls: ["fan_mode", "swing_mode", "preset_mode"],
     cooling_strategy: "passthrough", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
     cool_min_on: 900, cool_min_off: 900,
@@ -43,7 +51,7 @@ export const ROOMS = [
   },
 ];
 
-export const HOUSE = {
+const HOUSE = {
   outdoor_sensor: "weather.forecast_home", damping_hours: 30,
   season_dwell_hours: 6, heat_limit: 16, heat_limit_hysteresis: 1,
   cool_limit: 15, cool_limit_hysteresis: 1, heat_override: 4, cool_override: 4,
@@ -79,7 +87,7 @@ const SOURCES = [
   ["weather.forecast_home", "Forecast Home", { temperature: 19.4, temperature_unit: "°C" }, "cloudy"],
 ];
 
-export const STATES = Object.fromEntries([
+const STATES = Object.fromEntries([
   ...SOURCES.map(([entityId, name, attributes, state]) => [entityId, {
     entity_id: entityId, state,
     attributes: { friendly_name: name, ...attributes },
@@ -99,11 +107,16 @@ export const STATES = Object.fromEntries([
   }),
   ["binary_sensor.room_thermostat_heating_season", {
     entity_id: "binary_sensor.room_thermostat_heating_season",
-    state: "off",
+    state: "off", last_changed: new Date(Date.now() - 9 * 86400000).toISOString(),
     attributes: {
       friendly_name: "Heating season", damped: 17.2, outdoor: 19.4,
       limit: 16, hysteresis: 1, averaging_hours: 30, dwell_hours: 6,
     },
+  }],
+  ["binary_sensor.room_thermostat_cooling_season", {
+    entity_id: "binary_sensor.room_thermostat_cooling_season",
+    state: "on",
+    attributes: { friendly_name: "Cooling season", outdoor: 19.4, limit: 15, hysteresis: 1 },
   }],
   ["sensor.room_thermostat_outdoor_average", {
     entity_id: "sensor.room_thermostat_outdoor_average",
@@ -163,32 +176,36 @@ function history(span) {
   };
 }
 
-export function fakeHass() {
-  return {
-    states: STATES,
-    themes: {},
-    callService: async () => ({}),
-    connection: {
-      sendMessagePromise: async (message) => {
-        if (message.type === "room_thermostat/rooms/list") {
-          return { rooms: ROOMS, house: HOUSE };
-        }
-        if (message.type === "room_thermostat/history") return history(message.span);
-        if (message.type === "room_thermostat/rooms/update") {
-          return { ...ROOMS[0], ...message.room };
-        }
-        if (message.type === "room_thermostat/rooms/create") {
-          return { ...message.room, id: "new-room" };
-        }
-        if (message.type === "room_thermostat/rooms/delete") {
-          return { deleted: message.room_id };
-        }
-        if (message.type === "room_thermostat/house/update") {
-          return { ...HOUSE, ...message.house };
-        }
-        return {};
-      },
-      subscribeEvents: async () => () => {},
-    },
-  };
-}
+// What a save sends back, so the page is answered as Home Assistant would.
+const answer = (message) => {
+  if (message.type === "room_thermostat/rooms/list") return { rooms: ROOMS, house: HOUSE };
+  if (message.type === "room_thermostat/history") return history(message.span);
+  if (message.type === "room_thermostat/rooms/update") {
+    return { ...ROOMS.find((room) => room.id === message.room_id), ...message.room, id: message.room_id };
+  }
+  if (message.type === "room_thermostat/rooms/create") return { ...message.room, id: "new-room" };
+  if (message.type === "room_thermostat/rooms/delete") return { deleted: message.room_id };
+  if (message.type === "room_thermostat/house/update") return { ...HOUSE, ...message.house };
+  return {};
+};
+
+window.PREVIEW_ROOMS = ROOMS;
+window.PREVIEW_HASS = {
+  states: STATES,
+  themes: {},
+  callWS: async (message) => answer(message),
+  // A thermostat that does what it is told, so a nudged target stays nudged.
+  callService: async (domain, service, data) => {
+    const state = STATES[data.entity_id];
+    if (!state) return {};
+    const next = { ...state, attributes: { ...state.attributes } };
+    if (service === "set_temperature") next.attributes.temperature = data.temperature;
+    if (service === "set_hvac_mode") next.state = data.hvac_mode;
+    STATES[data.entity_id] = next;
+    const el = document.querySelector("room-thermostat-page, ha-panel-room-thermostat-page");
+    if (el) el.hass = { ...window.PREVIEW_HASS, states: { ...STATES } };
+    return {};
+  },
+  connection: { subscribeEvents: async () => () => {} },
+};
+})();

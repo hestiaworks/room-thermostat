@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from . import history
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_HUB
-from .model import room_problems
+from .model import house_refusal, room_refusal
 from .store import RoomStore
 
 
@@ -52,23 +52,16 @@ def _record(store: RoomStore) -> dict[str, Any]:
     }
 
 
-@callback
-def _send_problems(connection, message_id: int, problems: dict[str, str]) -> None:
+def _refuse(connection, message_id: int, refusal: tuple[str, str]) -> None:
     """Refuse a save, naming the field.
 
-    The page renders each problem beside its own field, so "invalid" on its
-    own would be a dialog that says no and does not say where.
+    The field rides in the code (invalid:<field>) and the message is a
+    sentence, as on the boiler and underfloor heating pages: the page marks
+    the field and says the sentence beside it, so "invalid" on its own would
+    be a dialog that says no and does not say where.
     """
-    connection.send_message({
-        "id": message_id,
-        "type": "result",
-        "success": False,
-        "error": {
-            "code": "invalid_room",
-            "message": "That room cannot be saved",
-            "problems": problems,
-        },
-    })
+    field, words = refusal
+    connection.send_error(message_id, f"invalid:{field}", words)
 
 
 @websocket_api.require_admin
@@ -93,9 +86,9 @@ async def ws_create(hass, connection, msg) -> None:
     except ValueError as err:
         connection.send_error(msg["id"], "not_configured", str(err))
         return
-    problems = room_problems(msg["room"], own_entity_ids=_ours(hass))
-    if problems:
-        _send_problems(connection, msg["id"], problems)
+    refusal = room_refusal(msg["room"], own_entity_ids=_ours(hass))
+    if refusal:
+        _refuse(connection, msg["id"], refusal)
         return
     room = await store.async_add_room(msg["room"])
     connection.send_result(msg["id"], room.to_dict())
@@ -121,9 +114,9 @@ async def ws_update(hass, connection, msg) -> None:
     # Validated as it will be saved, not as it arrived: the page may send one
     # field, and a single field cannot be judged on its own.
     merged = {**current.to_dict(), **msg["room"]}
-    problems = room_problems(merged, own_entity_ids=_ours(hass))
-    if problems:
-        _send_problems(connection, msg["id"], problems)
+    refusal = room_refusal(merged, own_entity_ids=_ours(hass))
+    if refusal:
+        _refuse(connection, msg["id"], refusal)
         return
     room = await store.async_update_room(msg["room_id"], msg["room"])
     connection.send_result(msg["id"], room.to_dict())
@@ -159,6 +152,11 @@ async def ws_house(hass, connection, msg) -> None:
         store = _store(hass)
     except ValueError as err:
         connection.send_error(msg["id"], "not_configured", str(err))
+        return
+    # Judged as it will be saved, like a room: the page may send one field.
+    refusal = house_refusal({**store.house.to_dict(), **msg["house"]})
+    if refusal:
+        _refuse(connection, msg["id"], refusal)
         return
     house = await store.async_update_house(msg["house"])
     connection.send_result(msg["id"], house.to_dict())

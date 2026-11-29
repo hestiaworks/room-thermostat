@@ -81,8 +81,10 @@ async def test_a_room_with_no_sensor_is_refused_with_the_field_named(
     message = await client.receive_json()
 
     assert not message["success"]
-    assert message["error"]["code"] == "invalid_room"
-    assert message["error"]["problems"] == {"temperature_sensor": "required"}
+    # The field rides in the code, as on the other heating pages, and the
+    # message is a sentence somebody can act on rather than an error key.
+    assert message["error"]["code"] == "invalid:temperature_sensor"
+    assert "temperature sensor" in message["error"]["message"].lower()
     assert hass.data[DOMAIN]["store"].rooms == ()
 
 
@@ -105,7 +107,8 @@ async def test_a_room_cannot_be_told_to_drive_itself(
                  "cooler": "climate.bedroom"},
     })
     message = await client.receive_json()
-    assert message["error"]["problems"] == {"cooler": "own_entity"}
+    assert message["error"]["code"] == "invalid:cooler"
+    assert "drive itself" in message["error"]["message"]
     assert room.id in [r.id for r in hass.data[DOMAIN]["store"].rooms]
 
 
@@ -216,3 +219,102 @@ async def test_a_command_in_flight_when_the_hub_goes_answers_rather_than_raising
     await client.send_json({"id": 1, "type": "room_thermostat/rooms/list"})
     message = await client.receive_json()
     assert message["error"]["code"] == "not_configured"
+
+
+async def _refusal(hass, hass_ws_client, message: dict) -> dict:
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, **message})
+    answer = await client.receive_json()
+    assert not answer["success"], answer
+    return answer["error"]
+
+
+async def test_a_room_with_no_name_is_refused_at_the_name(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/rooms/create",
+        "room": {"name": "  ", "temperature_sensor": "sensor.kitchen",
+                 "heaters": ["switch.kitchen"]},
+    })
+    assert error["code"] == "invalid:name"
+    assert error["message"]
+
+
+async def test_a_room_that_can_neither_heat_nor_cool_is_refused_at_the_heaters(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    """The model calls this problem "base"; the page has no field by that
+    name, and the way out is to add a heater."""
+    await house(hass)
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/rooms/create",
+        "room": {"name": "Kitchen", "temperature_sensor": "sensor.kitchen"},
+    })
+    assert error["code"] == "invalid:heaters"
+    assert "thermometer" in error["message"]
+
+
+async def test_an_update_that_breaks_the_room_is_refused_at_the_field(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    room = await hass.data[DOMAIN]["store"].async_add_room(
+        {"name": "Bedroom", "temperature_sensor": "sensor.bedroom",
+         "heaters": ["switch.radiator"]}
+    )
+    await hass.async_block_till_done()
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/rooms/update",
+        "room_id": room.id,
+        "room": {"temperature_sensor": None},
+    })
+    assert error["code"] == "invalid:temperature_sensor"
+    assert hass.data[DOMAIN]["store"].room(room.id).temperature_sensor == "sensor.bedroom"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("heat_cold_tolerance", "warm"),
+        ("heat_min_on", -60),
+        ("valve_travel", True),
+        ("frost_temperature", None),
+    ],
+)
+async def test_a_room_setting_that_is_not_a_sensible_number_is_refused(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, field, value
+):
+    await house(hass)
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/rooms/create",
+        "room": {"name": "Kitchen", "temperature_sensor": "sensor.kitchen",
+                 "heaters": ["switch.kitchen"], field: value},
+    })
+    assert error["code"] == f"invalid:{field}"
+    assert error["message"]
+    assert hass.data[DOMAIN]["store"].rooms == ()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("heat_limit", "warm"),
+        ("damping_hours", 0),
+        ("heat_limit_hysteresis", -1),
+        ("season_dwell_hours", None),
+        ("outdoor_sensor", "not an entity"),
+    ],
+)
+async def test_a_house_setting_that_makes_no_sense_is_refused_at_the_field(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, field, value
+):
+    await house(hass)
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/house/update",
+        "house": {field: value},
+    })
+    assert error["code"] == f"invalid:{field}"
+    assert error["message"]
+    assert hass.data[DOMAIN]["store"].house.heat_limit == 16.0
