@@ -452,6 +452,7 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
 .mono{font:400 12px/1.4 'Roboto Mono',monospace;color:var(--muted);overflow-wrap:anywhere}
 .sug .mono{font-size:13px;color:var(--ink)}
 .fb-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ac-row > .ac{flex:1 1 300px;min-width:0}
 .fb-hum{display:inline-flex;align-items:center;gap:12px;margin-left:auto;min-width:0;max-width:100%}
 .collapsed > span:nth-child(3){white-space:nowrap}
 .collapsed{display:flex;align-items:center;gap:12px;width:100%;padding:14px 20px;border:0;background:none;color:var(--muted);font:400 13px/1.4 Barlow;text-align:left;cursor:pointer}
@@ -567,7 +568,7 @@ const windowInfo = (mins, floorMins) => ["Window pause", `Radiators and the air 
 /** Underfloor heating's own page, where its loops and its floor window delay are changed. */
 const UFH_PAGE = "/underfloor-heating#settings";
 /** The area picker's state, reset with every screen. */
-const AREA_UI = { ac: null, acq: "", acHi: 0, areaSug: false, addMore: false, nameTouched: false, autoPicked: {} };
+const AREA_UI = { ac: null, acq: "", acHi: 0, areaSug: null, addMore: false, nameTouched: false, autoPicked: {} };
 /** "1, 2, 3 and 4" — the canvas's andList. */
 const andList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] == null ? "" : String(a[0]));
 /** A name as compared with an area's: "Thermostat", case and spacing ignored (model._plain). */
@@ -1552,16 +1553,34 @@ class RoomThermostatPage extends HTMLElement {
     return (this._areas?.suggestions?.[roomId] || []).filter((a) => this._areaIdx()[a] && !this._ownerOf(a));
   }
 
-  /** Room · Settings of a room with no areas: its suggestion fills the picker, dashed, as an unsaved change. */
+  /**
+   * Room · Settings of a room with no areas: its suggestion is shown in the picker, dashed. It is
+   * not in the draft, so no save sends it: it becomes the room's areas only through "Use suggested"
+   * or once the owner edits the Areas field.
+   */
   _suggestInto() {
     const r = this._s.route;
     const d = this._draft;
+    this._s.areaSug = null;
     if (!d || r.view !== "room" || r.tab !== "settings" || r.id === "new" || (d.areas || []).length || (this._saved?.areas || []).length) return false;
     const sug = this._suggestedFor(r.id);
     if (!sug.length) return false;
-    d.areas = sug.slice();
-    this._s.areaSug = true;
+    this._s.areaSug = sug.slice();
     return true;
+  }
+
+  /** The areas the picker shows: the draft's, or (while it has none) the suggestion. */
+  _areaSel() {
+    const own = this._draft?.areas || [];
+    return own.length || !this._s.areaSug?.length ? own : this._s.areaSug;
+  }
+
+  /** The suggestion becomes the draft's areas: "Use suggested", or the owner editing the field. */
+  _takeSuggestion() {
+    const d = this._draft;
+    if (!d || !this._s.areaSug?.length || (d.areas || []).length) { this._s.areaSug = null; return; }
+    d.areas = this._s.areaSug.slice();
+    this._s.areaSug = null;
   }
 
   /** The temperature (or humidity) sensors placed in these areas: [{id, area}]. */
@@ -1622,8 +1641,8 @@ class RoomThermostatPage extends HTMLElement {
 
   _acPick(id) {
     const d = this._draft;
-    if (!d || !id || (d.areas || []).includes(id)) return;
-    if (this._s.areaSug) this._s.areaSug = false;
+    if (!d || !id || this._areaSel().includes(id)) return;
+    this._takeSuggestion();
     d.areas = [...(d.areas || []), id];
     Object.assign(this._s, { ac: null, acq: "", acHi: 0 });
     this._clearErr("areas");
@@ -1635,7 +1654,7 @@ class RoomThermostatPage extends HTMLElement {
   _acDrop(id) {
     const d = this._draft;
     if (!d) return;
-    if (this._s.areaSug) this._s.areaSug = false;
+    this._takeSuggestion();
     d.areas = (d.areas || []).filter((x) => x !== id);
     this._clearErr("areas");
     if (this._s.route.id === "new") {
@@ -1684,10 +1703,10 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   /** "Rename to Bedroom?" for a room still called "Bedroom Thermostat". */
-  _renameTo(d) {
+  _renameTo(d, areas = d.areas) {
     const name = plainName(d.name);
     if (!name || !/thermostat/i.test(d.name || "")) return null;
-    const area = (d.areas || []).map((a) => this.areaName(a)).find((n) => plainName(n) === name);
+    const area = (areas || []).map((a) => this.areaName(a)).find((n) => plainName(n) === name);
     return area || null;
   }
 
@@ -1887,6 +1906,7 @@ class RoomThermostatPage extends HTMLElement {
     }
     else if (act === "ac-pick" && d) this._acPick(v);
     else if (act === "ac-drop" && d) this._acDrop(v);
+    else if (act === "ac-use" && d) { this._takeSuggestion(); this._clearErr("areas"); this._render(); }
     else if (act === "rename" && d) { d.name = v; this._clearErr("name"); this._render(); }
     else if (act === "add-more") this._set({ addMore: !this._s.addMore });
     else if (act === "sensor-use" && d) this._useSensor(v);
@@ -2284,7 +2304,7 @@ class RoomThermostatPage extends HTMLElement {
   _key(e) {
     const acKey = e.target.dataset?.acQ;
     if (acKey && this._draft) {
-      const sel = this._draft.areas || [];
+      const sel = this._areaSel();
       const roomId = this._s.route.id === "new" ? null : this._s.route.id;
       const opts = this._acOptions(sel, this._s.acq, roomId);
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -2518,6 +2538,7 @@ class RoomThermostatPage extends HTMLElement {
     this._error = null;
     this._fieldErr = null;
     Object.assign(this._s, { pk: null, openDd: null, confirmDelete: false, sug: "pending", ...AREA_UI, autoPicked: {} });
+    this._suggestInto();
     this._render();
   }
 
@@ -2555,7 +2576,7 @@ class RoomThermostatPage extends HTMLElement {
         if (!Array.isArray(room.areas)) room.areas = [];
         this._saved = clone(room);
         this._draft = clone(room);
-        this._s.areaSug = false;
+        this._suggestInto();
         // Which room each area is, and the suggestions left, have changed.
         this._loadAreas();
       }
@@ -2609,6 +2630,10 @@ class RoomThermostatPage extends HTMLElement {
     if (!draft.follow || draft.temperature_sensor) draft.follow = null;
     // The schedule has its own save on Room · Now; a Settings save never sends an old copy over it.
     delete draft.schedule;
+    // Areas travel only when the owner changed them, so saving another field never writes them
+    // (and a suggestion, which is not in the draft, is never saved by accident).
+    draft.areas = (draft.areas || []).filter(Boolean);
+    if (JSON.stringify(draft.areas) === JSON.stringify(this._saved?.areas || [])) delete draft.areas;
     delete draft.id;
     return draft;
   }
@@ -3231,7 +3256,8 @@ class RoomThermostatPage extends HTMLElement {
     const names = [];
     const add = (n) => { if (n && !names.includes(n)) names.push(n); };
     for (const l of loops) {
-      if (Array.isArray(l.areas)) { l.areas.forEach((a) => add(this.areaName(a))); continue; }
+      // Underfloor heating 0.5 sends an empty list until its areas are saved: the old mapping then.
+      if (Array.isArray(l.areas) && l.areas.length) { l.areas.forEach((a) => add(this.areaName(a))); continue; }
       const ids = (l.rooms || []).map((x) => x.id);
       if (!ids.includes(room.id)) ids.unshift(room.id);
       for (const id of ids) {
@@ -3287,9 +3313,12 @@ class RoomThermostatPage extends HTMLElement {
 
     if (isNew) return this._addRoom(d);
     const controls = new Set(d.visible_controls || []);
-    const rename = this._renameTo(d);
+    const shown = this._areaSel();
+    const sug = !(d.areas || []).length && Boolean(this._s.areaSug?.length);
+    const rename = this._renameTo(d, shown);
     sections.push(`<section><div class="sl">Room</div><div class="band"><div class="fieldblock" data-err-at="areas">
-        <span class="fl">Areas</span>${this._areaPicker("room", d.areas || [], { roomId: d.id, suggested: this._s.areaSug, aria: "Areas of this room", err: this._fieldErrFor("areas") })}${err("areas")}
+        <span class="fl">Areas</span>${sug ? `<div class="fb-row ac-row">${this._areaPicker("room", shown, { roomId: d.id, suggested: true, aria: "Areas of this room", err: this._fieldErrFor("areas") })}<button type="button" class="btn sm" data-act="ac-use">Use suggested</button></div>`
+          : this._areaPicker("room", shown, { roomId: d.id, aria: "Areas of this room", err: this._fieldErrFor("areas") })}${err("areas")}
         <span class="hint">This room's device is placed in its first area in Home Assistant.</span>
       </div><div class="form">
       <div class="field"><span class="fl">Name</span><input class="inp${this._fieldErrFor("name") ? " err" : ""}" type="text" data-field="name" value="${esc(d.name || "")}" aria-label="Room name" placeholder="Bedroom">${err("name")}${rename
