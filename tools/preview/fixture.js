@@ -47,7 +47,7 @@ const BASE = {
 
 const ROOMS = [
   {
-    id: "living-room", name: "Living Room",
+    id: "living-room", name: "Living Room", areas: ["living_room", "kitchen"],
     temperature_sensor: "sensor.living_room_temp",
     humidity_sensor: "sensor.living_room_humidity",
     cooler: "climate.living_room_ac", inverted_heaters: [], heaters: [],
@@ -63,7 +63,7 @@ const ROOMS = [
     valve_travel: 180, allow_ac_heat: true, frost_temperature: 5,
   },
   {
-    id: "bedroom", name: "Bedroom",
+    id: "bedroom", name: "Bedroom", areas: ["bedroom"],
     temperature_sensor: "sensor.bedroom_temp", humidity_sensor: "sensor.bedroom_humidity",
     cooler: "climate.bedroom_ac", heaters: ["valve.bedroom"], inverted_heaters: [],
     // Radiator and AC boost; the second sensor has gone silent.
@@ -77,7 +77,8 @@ const ROOMS = [
     valve_travel: 180, allow_ac_heat: true, frost_temperature: 5,
   },
   {
-    id: "office", name: "Office Thermostat",
+    // From before areas (0.24): no area yet, and still called "… Thermostat". Office is suggested.
+    id: "office", name: "Office Thermostat", areas: [],
     temperature_sensor: "sensor.office_temp", humidity_sensor: null,
     cooler: "climate.office_ac", heaters: ["valve.office"], inverted_heaters: [],
     // Cooling with its window open: paused.
@@ -93,10 +94,12 @@ const ROOMS = [
   // Loop 5 is shared: Hall and Utility Room by their sensors, Storage (no sensor) follows Hall.
   ...[["hall", "Hall", "sensor.hall_temp", "sensor.hall_humidity"], ["utility", "Utility Room", "sensor.utility_temp", null]].map(([id, name, temp, hum]) => ({
     ...BASE, id, name, temperature_sensor: temp, humidity_sensor: hum, floor: true, frost_temperature: 7,
+    areas: id === "hall" ? ["entryway"] : ["utility_room"],
   })),
-  { ...BASE, id: "storage", name: "Storage", temperature_sensor: null, floor: true, follow: "hall" },
+  // No area in Home Assistant matches it: "no area".
+  { ...BASE, id: "storage", name: "Storage", temperature_sensor: null, floor: true, follow: "hall", areas: [] },
   // Loop 6, kept warm all season, a towel rail, and a window opened 4 min ago.
-  { ...BASE, id: "bathroom", name: "Bathroom", temperature_sensor: "sensor.bathroom_temp", humidity_sensor: "sensor.bathroom_humidity",
+  { ...BASE, id: "bathroom", name: "Bathroom", areas: ["bathroom"], temperature_sensor: "sensor.bathroom_temp", humidity_sensor: "sensor.bathroom_humidity",
     floor: true, keep_warm: true, towel_rail: true, windows: ["binary_sensor.bathroom_window"] },
 ];
 
@@ -152,6 +155,8 @@ const SOURCES = [
   ["sensor.bedroom_humidity", "Bedroom Humidity", { device_class: "humidity" }, "52"],
   ["sensor.office_temp", "Office Temp", { device_class: "temperature" }, "22.1"],
   ["sensor.hall_temp", "Hall Temp", { device_class: "temperature" }, "20.2"],
+  ["sensor.hallway_temp", "Hallway Temp", { device_class: "temperature" }, "19.8"],
+  ["sensor.porch_temp", "Porch Temp", { device_class: "temperature" }, "8.4"],
   ["climate.living_room_ac", "Living Room AC", {}, "cool"],
   ["climate.bedroom_ac", "Bedroom AC", { hvac_action: "heating" }, "heat"],
   ["climate.office_ac", "Office AC", {}, "cool"],
@@ -535,8 +540,46 @@ function forecast() {
   };
 }
 
+/** Home Assistant's areas (0.24), and the temperature and humidity sensors placed in each. */
+const HA_AREAS = [
+  ["bathroom", "Bathroom", [["sensor.bathroom_temp", "temperature"], ["sensor.bathroom_humidity", "humidity"]]],
+  ["bedroom", "Bedroom", [["sensor.bedroom_temp", "temperature"], ["sensor.bedroom_temp_2", "temperature"], ["sensor.bedroom_humidity", "humidity"]]],
+  ["entryway", "Entryway", [["sensor.hall_temp", "temperature"], ["sensor.hall_humidity", "humidity"]]],
+  ["hallway", "Hallway", [["sensor.hallway_temp", "temperature"]]],
+  ["heating", "Heating", []],
+  ["kitchen", "Kitchen", []],
+  ["living_room", "Living Room", [["sensor.living_room_temp", "temperature"], ["sensor.living_room_temp_2", "temperature"], ["sensor.living_room_humidity", "humidity"]]],
+  ["office", "Office", [["sensor.office_temp", "temperature"]]],
+  ["porch", "Porch", [["sensor.porch_temp", "temperature"]]],
+  ["stairs", "Stairs", []],
+  ["utility_room", "Utility Room", [["sensor.utility_temp", "temperature"]]],
+];
+/** As websocket.ws_areas answers: suggestions by name (ignoring "Thermostat") or by the room's sensor. */
+function areasAnswer() {
+  const plain = (n) => String(n || "").toLowerCase().split(/\s+/).filter((w) => w && w !== "thermostat").join(" ");
+  const taken = new Set(ROOMS.flatMap((r) => r.areas || []));
+  const suggestions = {};
+  for (const r of ROOMS) {
+    if ((r.areas || []).length) continue;
+    const found = HA_AREAS.filter(([id, name, sensors]) => !taken.has(id)
+      && (plain(name) === plain(r.name) || sensors.some(([e]) => e === r.temperature_sensor))).map(([id]) => id);
+    if (found.length) { suggestions[r.id] = found; found.forEach((a) => taken.add(a)); }
+  }
+  const sugFor = Object.fromEntries(Object.entries(suggestions).flatMap(([rid, ids]) => ids.map((a) => [a, rid])));
+  return {
+    areas: HA_AREAS.map(([id, name, sensors]) => {
+      const room = ROOMS.find((r) => (r.areas || []).includes(id));
+      return { id, name, room: room ? { id: room.id, name: room.name } : null,
+        sensors: sensors.map(([entity_id, device_class]) => ({ entity_id, device_class, name: entity_id })),
+        suggested: id in sugFor, suggested_for: sugFor[id] || null };
+    }),
+    suggestions,
+  };
+}
+
 // What a save sends back, so the page is answered as Home Assistant would.
 const answer = (message) => {
+  if (message.type === "room_thermostat/areas") return areasAnswer();
   if (message.type === "room_thermostat/rooms/list") return { rooms: ROOMS, house: HOUSE };
   if (message.type === "room_thermostat/history") return history(message.span);
   if (message.type === "room_thermostat/house_history") return houseHistory(message);
@@ -559,7 +602,11 @@ const answer = (message) => {
     if (id) { applySchedule(id); setTimeout(push, 0); }
     return { ...room, id: message.room_id };
   }
-  if (message.type === "room_thermostat/rooms/create") return { ...message.room, id: "new-room" };
+  if (message.type === "room_thermostat/rooms/create") {
+    const taken = (message.room.areas || []).map((a) => [a, ROOMS.find((r) => (r.areas || []).includes(a))]).find(([, r]) => r);
+    if (taken) throw { code: "invalid:areas", message: `${HA_AREAS.find(([id]) => id === taken[0])?.[1] || taken[0]} is already in ${taken[1].name}. An area belongs to one room only.` };
+    return { ...message.room, id: "new-room" };
+  }
   if (message.type === "room_thermostat/rooms/delete") return { deleted: message.room_id };
   if (message.type === "room_thermostat/house/update") {
     const h = message.house;
@@ -620,7 +667,10 @@ const FEEDS = {
       const st = Object.values(STATES).find((s) => s.attributes?.room_id === id && s.entity_id.startsWith("climate."));
       return { id, name: st.attributes.friendly_name, temperature: st.attributes.current_temperature, target: st.attributes.temperature, role };
     };
-    const loop = (n, name, rooms, valve = "open") => ({ n, name, relay: `switch.under_floor_heating_relay_${n}`, rooms, valve, flow: valve === "open" ? 1.9 : null });
+    // Underfloor heating 0.5 sends the areas each loop heats; PREVIEW_UFH_NO_AREAS is an older one.
+    const AREAS_OF = { 1: ["living_room", "kitchen"], 2: ["living_room", "kitchen"], 3: ["living_room", "kitchen"], 4: ["living_room", "kitchen"], 5: ["entryway", "utility_room"], 6: ["bathroom"] };
+    const loop = (n, name, rooms, valve = "open") => ({ n, name, relay: `switch.under_floor_heating_relay_${n}`, rooms, valve, flow: valve === "open" ? 1.9 : null,
+      ...(window.PREVIEW_UFH_NO_AREAS ? {} : { areas: AREAS_OF[n] }) });
     return {
       manifold: { supply: 38.4, return: 31.8 },
       loops: [
@@ -638,6 +688,7 @@ const FEEDS = {
 };
 
 window.PREVIEW_ROOMS = ROOMS;
+window.PREVIEW_AREAS = HA_AREAS;
 window.PREVIEW_HASS = {
   states: STATES,
   themes: {},
@@ -684,11 +735,11 @@ window.PREVIEW_HASS = {
     },
   },
   // The registry, for the room's area.
-  areas: { ground: { area_id: "ground", name: "Ground floor" }, upstairs: { area_id: "upstairs", name: "Upstairs" } },
-  devices: { d1: { id: "d1", area_id: "upstairs" } },
+  areas: Object.fromEntries(HA_AREAS.map(([id, name]) => [id, { area_id: id, name }])),
+  devices: { d1: { id: "d1", area_id: "bedroom" } },
   entities: {
-    "climate.living_room_thermostat": { entity_id: "climate.living_room_thermostat", area_id: "ground" },
-    "climate.hall_thermostat": { entity_id: "climate.hall_thermostat", area_id: "ground" },
+    "climate.living_room_thermostat": { entity_id: "climate.living_room_thermostat", area_id: "living_room" },
+    "climate.hall_thermostat": { entity_id: "climate.hall_thermostat", area_id: "entryway" },
     "climate.bedroom_thermostat": { entity_id: "climate.bedroom_thermostat", device_id: "d1" },
   },
 };

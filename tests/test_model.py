@@ -217,3 +217,75 @@ def test_the_forecast_settings_are_checked():
     # The house record's own names are checked the same way when the house is saved.
     assert house_refusal({"forecast_boiler_flow": "always"})[0] == "forecast_boiler_flow"
     assert house_refusal({"forecast_enabled": 1})[0] == "forecast_enabled"
+
+
+# --- 0.24: rooms from Home Assistant areas -----------------------------------------------------
+
+from custom_components.room_thermostat.model import room_refusal, suggest_areas  # noqa: E402
+
+AREAS = {"living_room": "Living Room", "kitchen": "Kitchen", "bedroom": "Bedroom", "office": "Office"}
+GOOD = {"name": "Bedroom", "temperature_sensor": "sensor.bedroom", "heaters": ["switch.r"]}
+
+
+def test_a_room_has_no_areas_until_given_some_and_keeps_them_in_order():
+    assert Room.from_dict({"id": "a"}).areas == ()
+    room = Room.from_dict({"id": "a", "areas": ["living_room", "kitchen"]})
+    assert room.areas == ("living_room", "kitchen")
+    assert room.to_dict()["areas"] == ["living_room", "kitchen"]
+    assert Room.from_dict({"id": "a", "areas": None}).areas == ()
+
+
+def test_an_area_home_assistant_does_not_have_is_refused():
+    field, words = room_refusal({**GOOD, "areas": ["attic"]}, own_entity_ids=set(), known_areas=AREAS)
+    assert field == "areas"
+    assert "Home Assistant" in words
+
+
+def test_an_area_belongs_to_one_room_only():
+    rooms = {"lr": Room.from_dict({"id": "lr", "name": "Living room / kitchen", "areas": ["living_room", "kitchen"]})}
+    field, words = room_refusal({**GOOD, "areas": ["bedroom", "kitchen"]}, own_entity_ids=set(),
+                                rooms=rooms, known_areas=AREAS)
+    assert field == "areas"
+    assert "Kitchen is already in Living room / kitchen" in words
+    # The room's own areas are its own.
+    assert room_refusal({**GOOD, "areas": ["kitchen"]}, own_entity_ids=set(), rooms=rooms,
+                        room_id="lr", known_areas=AREAS) is None
+
+
+def test_areas_are_a_list_of_distinct_ids():
+    for bad in ("bedroom", ["bedroom", "bedroom"], [3]):
+        assert room_refusal({**GOOD, "areas": bad}, own_entity_ids=set(), known_areas=AREAS)[0] == "areas"
+    assert room_refusal({**GOOD, "areas": []}, own_entity_ids=set(), known_areas=AREAS) is None
+    # Without the registry to hand, only the shape is judged.
+    assert room_refusal({**GOOD, "areas": ["attic"]}, own_entity_ids=set()) is None
+
+
+def _room(id_, name, areas=(), sensor=None):
+    return Room.from_dict({"id": id_, "name": name, "areas": list(areas), "temperature_sensor": sensor})
+
+
+def test_a_room_named_after_an_area_is_suggested_that_area():
+    rooms = [_room("b", "Bedroom Thermostat"), _room("o", "office")]
+    assert suggest_areas(rooms, AREAS, {}) == {"b": ["bedroom"], "o": ["office"]}
+
+
+def test_the_area_holding_the_rooms_sensor_is_suggested():
+    rooms = [_room("x", "Upstairs", sensor="sensor.x")]
+    assert suggest_areas(rooms, AREAS, {"sensor.x": "office"}) == {"x": ["office"]}
+
+
+def test_a_room_named_for_several_areas_is_suggested_each():
+    rooms = [_room("lr", "Living room / kitchen")]
+    assert suggest_areas(rooms, AREAS, {}) == {"lr": ["living_room", "kitchen"]}
+
+
+def test_no_suggestion_for_a_room_with_areas_or_an_area_already_taken():
+    rooms = [_room("b", "Bedroom", areas=["office"]), _room("c", "Office Thermostat"),
+             _room("d", "Bedroom Thermostat", sensor="sensor.d")]
+    # Office is the first room's, so neither the name nor the sensor can suggest it.
+    assert suggest_areas(rooms, AREAS, {"sensor.d": "office"}) == {"d": ["bedroom"]}
+
+
+def test_an_area_is_suggested_to_one_room_only():
+    rooms = [_room("a", "Bedroom"), _room("b", "Bedroom Thermostat")]
+    assert suggest_areas(rooms, AREAS, {}) == {"a": ["bedroom"]}

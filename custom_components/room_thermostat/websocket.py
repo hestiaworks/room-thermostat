@@ -16,12 +16,14 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import history
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_HUB
-from .model import house_refusal, room_refusal
+from .model import house_refusal, room_refusal, suggest_areas
 from .store import RoomStore
 
 
@@ -43,6 +45,36 @@ def _ours(hass: HomeAssistant) -> set[str]:
         for entry in er.async_get(hass).entities.values()
         if entry.platform == DOMAIN
     }
+
+
+def _known_areas(hass: HomeAssistant, keep: tuple[str, ...] = ()) -> dict[str, str]:
+    """Home Assistant's areas, id to name. `keep`: a room's saved areas count as
+    known even once deleted, so an unrelated edit is not refused over one."""
+    known = {area.id: area.name for area in ar.async_get(hass).async_list_areas()}
+    return {**{area: area for area in keep}, **known}
+
+
+SENSOR_CLASSES = ("temperature", "humidity")
+
+
+def _sensor_areas(hass: HomeAssistant) -> dict[str, tuple[str, str]]:
+    """Each temperature and humidity sensor placed in an area, its own or its
+    device's: entity id to (area id, device class)."""
+    ents, devs = er.async_get(hass), dr.async_get(hass)
+    out: dict[str, tuple[str, str]] = {}
+    for state in hass.states.async_all("sensor"):
+        entry = ents.async_get(state.entity_id)
+        if entry is None or entry.platform == DOMAIN:
+            continue
+        kind = state.attributes.get("device_class") or entry.device_class or entry.original_device_class
+        if kind not in SENSOR_CLASSES:
+            continue
+        area = entry.area_id
+        if area is None and entry.device_id and (device := devs.async_get(entry.device_id)):
+            area = device.area_id
+        if area:
+            out[state.entity_id] = (area, str(kind))
+    return out
 
 
 def _record(store: RoomStore) -> dict[str, Any]:
@@ -87,7 +119,8 @@ async def ws_create(hass, connection, msg) -> None:
         connection.send_error(msg["id"], "not_configured", str(err))
         return
     refusal = room_refusal(msg["room"], own_entity_ids=_ours(hass),
-                           rooms={room.id: room for room in store.rooms})
+                           rooms={room.id: room for room in store.rooms},
+                           known_areas=_known_areas(hass))
     if refusal:
         _refuse(connection, msg["id"], refusal)
         return
@@ -116,7 +149,8 @@ async def ws_update(hass, connection, msg) -> None:
     # field, and a single field cannot be judged on its own.
     merged = {**current.to_dict(), **msg["room"]}
     refusal = room_refusal(merged, own_entity_ids=_ours(hass),
-                           rooms={room.id: room for room in store.rooms}, room_id=msg["room_id"])
+                           rooms={room.id: room for room in store.rooms}, room_id=msg["room_id"],
+                           known_areas=_known_areas(hass, current.areas))
     if refusal:
         _refuse(connection, msg["id"], refusal)
         return
@@ -277,7 +311,44 @@ async def ws_history(hass, connection, msg) -> None:
     })
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+@websocket_api.websocket_command({vol.Required("type"): "room_thermostat/areas"})
+async def ws_areas(hass, connection, msg) -> None:
+    """Every Home Assistant area, the room it is (if any), the temperature and
+    humidity sensors in it, and whether it is the suggestion for a room with no
+    areas yet. Suggestions are offered, never saved here."""
+    try:
+        store = _store(hass)
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_configured", str(err))
+        return
+    areas = sorted(ar.async_get(hass).async_list_areas(), key=lambda a: a.name.lower())
+    names = {area.id: area.name for area in areas}
+    sensors = _sensor_areas(hass)
+    suggestions = suggest_areas(store.rooms, names,
+                                {entity: area for entity, (area, _kind) in sensors.items()})
+    suggested_for = {area: room_id for room_id, ids in suggestions.items() for area in ids}
+    owner = {area: room for room in store.rooms for area in room.areas}
+    result = []
+    for area in areas:
+        room = owner.get(area.id)
+        result.append({
+            "id": area.id,
+            "name": area.name,
+            "room": {"id": room.id, "name": room.name} if room else None,
+            "sensors": [
+                {"entity_id": entity, "device_class": kind,
+                 "name": (hass.states.get(entity).name if hass.states.get(entity) else entity)}
+                for entity, (where, kind) in sorted(sensors.items()) if where == area.id
+            ],
+            "suggested": area.id in suggested_for,
+            "suggested_for": suggested_for.get(area.id),
+        })
+    connection.send_result(msg["id"], {"areas": result, "suggestions": suggestions})
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_list, ws_create, ws_update, ws_delete, ws_house, ws_history):
+    for command in (ws_list, ws_create, ws_update, ws_delete, ws_house, ws_history, ws_areas):
         websocket_api.async_register_command(hass, command)

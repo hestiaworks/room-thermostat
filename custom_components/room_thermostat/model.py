@@ -35,7 +35,7 @@ from .const import (
 
 # The keys that are lists in the record and tuples in the record class, because
 # a frozen dataclass that hashes is worth more than the convenience.
-_SEQUENCES = ("heaters", "inverted_heaters", "visible_controls", "extra_sensors", "windows")
+_SEQUENCES = ("heaters", "inverted_heaters", "visible_controls", "extra_sensors", "windows", "areas")
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:
@@ -98,6 +98,10 @@ class Room:
     follow: str | None = None
     # A towel rail on the heating circuit: shown, never controlled.
     towel_rail: bool = False
+    # 0.24: the Home Assistant areas (area ids) this room is. An area belongs to one
+    # room only; the room's device is put in the first. Nothing is decided by them here:
+    # other modules (Underfloor heating) read them from the climate attribute `areas`.
+    areas: tuple[str, ...] = ()
     # {on, every_day, weekdays, weekend} (schedule.py). Left out of the hash: a dict cannot be.
     schedule: dict[str, Any] = field(
         default_factory=lambda: {"on": False, "every_day": True, "weekdays": [], "weekend": []},
@@ -324,15 +328,45 @@ def _follow_problem(data: dict[str, Any], rooms: dict[str, Room] | None,
     return None
 
 
+def _areas_problem(data: dict[str, Any], rooms: dict[str, Room] | None, room_id: str | None,
+                   known_areas: dict[str, str] | None) -> str | None:
+    """What is wrong with the room's areas. `known_areas` is Home Assistant's (id to
+    name); without it only the shape is judged."""
+    areas = data.get("areas")
+    if areas is None:
+        return None
+    if not isinstance(areas, (list, tuple)) or not all(isinstance(a, str) and a for a in areas):
+        return "Choose each area from the list."
+    if len(set(areas)) != len(areas):
+        return "Each area can be added once."
+    names = known_areas or {}
+    if known_areas is not None:
+        for area in areas:
+            if area not in known_areas:
+                return "That area is not in Home Assistant any more. Choose another, or add it in Home Assistant."
+    for other in (rooms or {}).values():
+        if other.id == room_id:
+            continue
+        for area in areas:
+            if area in other.areas:
+                return f"{names.get(area, area)} is already in {other.name}. An area belongs to one room only."
+    return None
+
+
 def room_refusal(
     data: dict[str, Any], *, own_entity_ids: set[str],
     rooms: dict[str, Room] | None = None, room_id: str | None = None,
+    known_areas: dict[str, str] | None = None,
 ) -> tuple[str, str] | None:
     """The first thing wrong with a room, as (field, sentence), or None.
 
     `rooms` (id to room) and `room_id` (this room's, None for a new one) let a
-    room that follows another be checked against the house.
+    room that follows another be checked against the house, and its areas
+    against the other rooms'. `known_areas` (id to name) are Home Assistant's.
     """
+    words = _areas_problem(data, rooms, room_id, known_areas)
+    if words:
+        return "areas", words
     words = _follow_problem(data, rooms, room_id)
     if words:
         return "follow", words
@@ -343,6 +377,44 @@ def room_refusal(
     for field, words in room_setting_problems(data).items():
         return field, words
     return None
+
+
+def _plain(name: str) -> str:
+    """A name as compared with an area's: no "Thermostat", case and spacing ignored."""
+    words = str(name or "").replace("_", " ").lower().split()
+    return " ".join(w for w in words if w != "thermostat")
+
+
+def suggest_areas(rooms: list[Room] | tuple[Room, ...], areas: dict[str, str],
+                  sensor_areas: dict[str, str]) -> dict[str, list[str]]:
+    """Areas to offer each room that has none yet, room id to area ids.
+
+    An area whose name is the room's (ignoring "Thermostat"; a room named
+    "Living room / kitchen" is each part), or the area its temperature sensor
+    is in. Only areas no room has, and each to one room: the first to claim it.
+    Offered, never saved: the owner saves them, or does not.
+    """
+    taken = {area for room in rooms for area in room.areas}
+    by_name: dict[str, str] = {}
+    for area_id, name in areas.items():
+        by_name.setdefault(_plain(name), area_id)
+    out: dict[str, list[str]] = {}
+    for room in rooms:
+        if room.areas:
+            continue
+        found: list[str] = []
+        parts = [_plain(p) for p in str(room.name or "").split("/")]
+        for part in [_plain(room.name), *parts]:
+            area = by_name.get(part)
+            if area and area not in taken and area not in found:
+                found.append(area)
+        sensor_area = sensor_areas.get(room.temperature_sensor or "")
+        if sensor_area in areas and sensor_area not in taken and sensor_area not in found:
+            found.append(sensor_area)
+        if found:
+            out[room.id] = found
+            taken.update(found)
+    return out
 
 
 _HOUSE_NUMBERS = {

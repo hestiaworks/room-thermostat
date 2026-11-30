@@ -416,6 +416,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             "inverted_heaters": sorted(self._inverted),
             # The page joins a card to its room by this rather than by name.
             "room_id": self._room_id,
+            # 0.24: the Home Assistant areas (ids) this room is; Underfloor heating reads them.
+            "areas": list(room.areas),
             "heat_demand": self._demand,
             "frost_protection": self._frost,
             "unavailable_devices": missing,

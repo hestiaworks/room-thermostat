@@ -343,3 +343,129 @@ async def test_a_room_that_follows_another_is_checked_against_the_house(
     assert message["success"], message
     assert store.room(hall.id).follow == lead.id
     await hass.async_block_till_done()
+
+
+# --- 0.24: rooms from Home Assistant areas -----------------------------------------------------
+
+from homeassistant.helpers import area_registry as ar  # noqa: E402
+from homeassistant.helpers import device_registry as dr  # noqa: E402
+from homeassistant.helpers import entity_registry as er  # noqa: E402
+
+
+async def _send(hass, hass_ws_client, msg):
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, **msg})
+    return await client.receive_json()
+
+
+def _areas(hass):
+    reg = ar.async_get(hass)
+    return {name: reg.async_create(name).id for name in ("Living Room", "Kitchen", "Bedroom", "Office", "Hallway")}
+
+
+async def test_the_areas_command_names_each_areas_room_and_sensors(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    entry = await house(hass)
+    ids = _areas(hass)
+    store = hass.data[DOMAIN]["store"]
+    lr = await store.async_add_room({"name": "Living room / kitchen", "temperature_sensor": "sensor.lr",
+                                     "heaters": ["switch.a"], "areas": [ids["Living Room"], ids["Kitchen"]]})
+    await store.async_add_room({"name": "Office Thermostat", "temperature_sensor": "sensor.office_t",
+                                "heaters": ["switch.b"]})
+    await hass.async_block_till_done()
+    ents, devs = er.async_get(hass), dr.async_get(hass)
+    # A sensor placed itself, one placed through its device, and one that is neither temperature nor humidity.
+    ents.async_get_or_create("sensor", "test", "hall_t", suggested_object_id="hall_t")
+    ents.async_update_entity("sensor.hall_t", area_id=ids["Hallway"])
+    hass.states.async_set("sensor.hall_t", "19.8", {"device_class": "temperature"})
+    device = devs.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "dev")})
+    devs.async_update_device(device.id, area_id=ids["Hallway"])
+    ents.async_get_or_create("sensor", "test", "hall_h", suggested_object_id="hall_h", device_id=device.id)
+    hass.states.async_set("sensor.hall_h", "51", {"device_class": "humidity"})
+    ents.async_get_or_create("sensor", "test", "hall_p", suggested_object_id="hall_p", device_id=device.id)
+    hass.states.async_set("sensor.hall_p", "1013", {"device_class": "pressure"})
+
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/areas"})
+    assert message["success"], message
+    areas = {a["name"]: a for a in message["result"]["areas"]}
+    assert set(areas) == {"Living Room", "Kitchen", "Bedroom", "Office", "Hallway"}
+    assert areas["Kitchen"]["room"] == {"id": lr.id, "name": "Living room / kitchen"}
+    assert areas["Bedroom"]["room"] is None
+    hall = areas["Hallway"]["sensors"]
+    assert [(s["entity_id"], s["device_class"]) for s in hall] == [
+        ("sensor.hall_h", "humidity"), ("sensor.hall_t", "temperature")]
+    # The office room has no area yet: Office is its suggestion, and is not saved.
+    assert areas["Office"]["suggested"] is True
+    assert areas["Office"]["suggested_for"] == store.rooms[1].id
+    assert areas["Bedroom"]["suggested"] is False
+    assert message["result"]["suggestions"] == {store.rooms[1].id: [ids["Office"]]}
+    assert store.rooms[1].areas == ()
+
+
+async def test_an_unknown_area_or_another_rooms_area_is_refused(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    ids = _areas(hass)
+    store = hass.data[DOMAIN]["store"]
+    await store.async_add_room({"name": "Kitchen", "temperature_sensor": "sensor.k",
+                                "heaters": ["switch.a"], "areas": [ids["Kitchen"]]})
+    await hass.async_block_till_done()
+    room = {"name": "New", "temperature_sensor": "sensor.n", "heaters": ["switch.n"]}
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/create",
+                                                 "room": {**room, "areas": ["attic"]}})
+    assert message["error"]["code"] == "invalid:areas"
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/create",
+                                                 "room": {**room, "areas": [ids["Kitchen"]]}})
+    assert message["error"]["code"] == "invalid:areas"
+    assert "Kitchen is already in Kitchen" in message["error"]["message"]
+    assert len(store.rooms) == 1
+
+
+async def test_the_rooms_device_goes_to_its_first_area_only_when_the_areas_change(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    ids = _areas(hass)
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/create", "room": {
+        "name": "Living", "temperature_sensor": "sensor.l", "heaters": ["switch.l"],
+        "areas": [ids["Living Room"], ids["Kitchen"]]}})
+    assert message["success"], message
+    room_id = message["result"]["id"]
+    await hass.async_block_till_done()
+    devs = dr.async_get(hass)
+    device = devs.async_get_device(identifiers={(DOMAIN, room_id)})
+    assert device.area_id == ids["Living Room"]
+    assert hass.states.get("climate.living").attributes["areas"] == [ids["Living Room"], ids["Kitchen"]]
+
+    # Moved by hand in Home Assistant: a save that leaves the areas alone leaves it there.
+    devs.async_update_device(device.id, area_id=ids["Office"])
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/update", "room_id": room_id,
+                                                 "room": {"heat_cold_tolerance": 0.4,
+                                                          "areas": [ids["Living Room"], ids["Kitchen"]]}})
+    assert message["success"], message
+    assert devs.async_get(device.id).area_id == ids["Office"]
+
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/update", "room_id": room_id,
+                                                 "room": {"areas": [ids["Kitchen"]]}})
+    assert message["success"], message
+    assert devs.async_get(device.id).area_id == ids["Kitchen"]
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.living").attributes["areas"] == [ids["Kitchen"]]
+
+
+async def test_a_saved_area_since_deleted_does_not_block_other_edits(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    ids = _areas(hass)
+    store = hass.data[DOMAIN]["store"]
+    room = await store.async_add_room({"name": "Office", "temperature_sensor": "sensor.o",
+                                       "heaters": ["switch.o"], "areas": [ids["Office"]]})
+    await hass.async_block_till_done()
+    ar.async_get(hass).async_delete(ids["Office"])
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/update", "room_id": room.id,
+                                                 "room": {"heat_cold_tolerance": 0.4}})
+    assert message["success"], message
+    await hass.async_block_till_done()

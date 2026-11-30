@@ -17,10 +17,11 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, SIGNAL_ROOM, SIGNAL_ROOMS, STORE_KEY, STORE_VERSION
+from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_HUB, SIGNAL_ROOM, SIGNAL_ROOMS, STORE_KEY, STORE_VERSION
 from .model import House, Room
 
 
@@ -53,6 +54,7 @@ class RoomStore:
         room = Room.from_dict({**data, "id": data.get("id") or uuid4().hex})
         self._rooms.append(room)
         await self._async_save()
+        self._place_device(room, ())
         async_dispatcher_send(self._hass, SIGNAL_ROOMS)
         return room
 
@@ -63,9 +65,11 @@ class RoomStore:
         )
         if index is None:
             raise KeyError(room_id)
+        before = self._rooms[index].areas
         room = Room.from_dict({**self._rooms[index].to_dict(), **data, "id": room_id})
         self._rooms[index] = room
         await self._async_save()
+        self._place_device(room, before)
         async_dispatcher_send(self._hass, SIGNAL_ROOM, room_id)
         return room
 
@@ -101,6 +105,29 @@ class RoomStore:
         self._house = house
         await self._async_save()
         async_dispatcher_send(self._hass, SIGNAL_ROOMS)
+
+    def _place_device(self, room: Room, before: tuple[str, ...]) -> None:
+        """Put the room's device in its first area, when its areas have changed.
+
+        Only then: a device the owner moved by hand in Home Assistant stays
+        where it was put through every other save. The device is made here if
+        the room's thermostat has not made it yet (a new room); the entity
+        then joins it by the same identifier.
+        """
+        if not room.areas or tuple(room.areas) == tuple(before):
+            return
+        hub = next((entry for entry in self._hass.config_entries.async_entries(DOMAIN)
+                    if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_HUB), None)
+        if hub is None:
+            return
+        registry = dr.async_get(self._hass)
+        device = registry.async_get_device(identifiers={(DOMAIN, room.id)})
+        if device is None:
+            device = registry.async_get_or_create(
+                config_entry_id=hub.entry_id, identifiers={(DOMAIN, room.id)},
+                name=room.name, manufacturer="Room Thermostat")
+        if device.area_id != room.areas[0]:
+            registry.async_update_device(device.id, area_id=room.areas[0])
 
     async def _async_save(self) -> None:
         await self._store.async_save(

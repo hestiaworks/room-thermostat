@@ -418,6 +418,53 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
  .cdates{flex-basis:100%}
  .cdates .inp{flex:1 1 110px;width:auto}
 }
+/* 0.24 · Areas from Home Assistant: the shared area picker (canvas v63, as Rooms and Areas) */
+.ac{position:relative;max-width:640px}
+.ac-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:44px;padding:5px 6px;border:1px solid var(--line);border-radius:2px;background:var(--canvas)}
+.ac.open .ac-box{outline:2px solid var(--accent);outline-offset:1px}
+.ac.err .ac-box{border-color:var(--danger)}
+.ac-box input{flex:1 1 120px;min-width:80px;height:32px;border:0;background:transparent;color:var(--ink);font:400 14px/1 Barlow;padding:0 6px;outline:none}
+.bp .ac-box input:focus-visible{outline:none}
+.tok{display:inline-flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border:1px solid var(--line);border-radius:2px;background:var(--raised);max-width:100%;min-width:0}
+.tok .tt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tok .tn{font:600 13px/1.2 Barlow;color:var(--ink)}
+.tok .tx{width:28px;height:28px;border:0;background:none;color:var(--muted);font:400 16px/1 Barlow;cursor:pointer;flex:none}
+.tok .tx:hover{color:var(--ink)}
+.tok .tx:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tok.sug{border-style:dashed;background:var(--wash)}
+.sugtag{font:600 10px/1 Barlow;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink);margin-left:2px}
+.ac-menu{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:20;background:var(--raised);border:1px solid var(--line);border-radius:2px;padding:4px 0;box-shadow:0 8px 24px rgba(0,0,0,.35);max-height:280px;overflow:auto}
+.bp.light .ac-menu{box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.ac-opt{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:40px;padding:6px 14px;border:0;background:none;color:var(--ink);font:400 14px/1.3 Barlow;text-align:left;cursor:pointer}
+.ac-opt:hover,.ac-opt.hi{background:var(--surface)}
+.ac-opt .meta{font:400 12px/1.3 Barlow;color:var(--muted);text-align:right}
+.ac-opt:disabled{cursor:default;color:var(--muted)}
+.ac-opt:disabled:hover{background:none}
+.ac-opt b{font-weight:700;color:var(--accent-ink)}
+.ac-none{padding:10px 14px;font:400 13px/1.4 Barlow;color:var(--muted)}
+.ac-foot{padding:8px 14px;border-top:1px solid var(--line);font:400 12px/1.4 Barlow;color:var(--muted)}
+.fieldblock{display:flex;flex-direction:column;gap:8px;padding:16px 20px}
+.fieldblock .fl{font:600 12px/1 Barlow;color:var(--muted)}
+.fieldblock .hint{font:400 12px/1.5 Barlow;color:var(--muted)}
+.fieldblock .ferr{align-self:flex-start}
+.sug{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line);background:var(--canvas)}
+.sug .grow{flex:1;min-width:0}
+.mono{font:400 12px/1.4 'Roboto Mono',monospace;color:var(--muted);overflow-wrap:anywhere}
+.sug .mono{font-size:13px;color:var(--ink)}
+.fb-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.fb-hum{display:inline-flex;align-items:center;gap:12px;margin-left:auto;min-width:0;max-width:100%}
+.collapsed > span:nth-child(3){white-space:nowrap}
+.collapsed{display:flex;align-items:center;gap:12px;width:100%;padding:14px 20px;border:0;background:none;color:var(--muted);font:400 13px/1.4 Barlow;text-align:left;cursor:pointer}
+.collapsed .spacer{flex:1}
+.band > * + .collapsed{border-top:1px solid var(--line)}
+.collapsed:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.exnote{box-shadow:inset 3px 0 0 var(--pending)}
+.loopnote{margin:-6px 0 10px}
+@container page (max-width:760px){
+ .fieldblock{padding-left:16px;padding-right:16px}
+ .collapsed{padding-left:16px;padding-right:16px}
+ .ac-menu{max-height:240px}
+}
 `;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -519,6 +566,14 @@ const STALE_INFO = ["Silent sensor", "A sensor that has not reported for this lo
 const windowInfo = (mins, floorMins) => ["Window pause", `Radiators and the air conditioner pause after a window has been open ${mins === 1 ? "about a minute" : `${plainT(mins)} min`}, so walking through a door does not count.${floorMins == null ? "" : ` Floor loops wait longer (${plainT(floorMins)} min): the floor keeps giving off heat for hours anyway, so closing a loop for a short airing saves almost nothing.`} Everything resumes when the window closes.`];
 /** Underfloor heating's own page, where its loops and its floor window delay are changed. */
 const UFH_PAGE = "/underfloor-heating#settings";
+/** The area picker's state, reset with every screen. */
+const AREA_UI = { ac: null, acq: "", acHi: 0, areaSug: false, addMore: false, nameTouched: false, autoPicked: {} };
+/** "1, 2, 3 and 4" — the canvas's andList. */
+const andList = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] == null ? "" : String(a[0]));
+/** A name as compared with an area's: "Thermostat", case and spacing ignored (model._plain). */
+const plainName = (n) => String(n || "").replace(/_/g, " ").toLowerCase().split(/\s+/).filter((w) => w && w !== "thermostat").join(" ");
+/** Add room: the name from the areas, "Living room / kitchen". */
+const nameFromAreas = (names) => names.map((a, i) => (i === 0 ? a.charAt(0) + a.slice(1).toLowerCase() : a.toLowerCase())).join(" / ");
 
 const number = (value, digits = 1) =>
   value === null || value === undefined || value === "" || Number.isNaN(Number(value)) ? "—" : Number(value).toFixed(digits);
@@ -1101,11 +1156,12 @@ class RoomThermostatPage extends HTMLElement {
     // Not `hidden` or `title`: those are reflected DOM attributes, and a
     // custom element may not gain an attribute in its constructor. Assigning
     // one throws NotSupportedError and leaves a page that silently never renders.
-    this._s = { route: parseRoute(location.hash), houseTab: "season", span: "7d", openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, sug: "pending", sugWhy: false, sugFrom: null, holdFor: {}, schedList: "weekdays" };
+    this._s = { route: parseRoute(location.hash), houseTab: "season", span: "7d", openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, sug: "pending", sugWhy: false, sugFrom: null, holdFor: {}, schedList: "weekdays", ...AREA_UI };
     // The Chart kit keeps what each chart shows (zoom, the moment read, hidden series) across redraws.
     this._ck = new ChartKit({ render: () => this._render() });
     this._rooms = null;
     this._house = null;
+    this._areas = null; // room_thermostat/areas: Home Assistant's areas, their rooms and sensors, and suggestions
     this._history = null;
     this._draft = null;
     this._saved = null;
@@ -1134,6 +1190,11 @@ class RoomThermostatPage extends HTMLElement {
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
     this._root.addEventListener("keydown", (e) => this._key(e));
+    // The area picker opens as its field is entered, by tap, click or Tab.
+    this._root.addEventListener("focusin", (e) => {
+      const key = e.target.dataset?.acQ;
+      if (key && this._s.ac !== key) this._set({ ac: key, acq: "", acHi: 0, openDd: null, openInfo: null, pk: null });
+    });
     // Periods are put in time order once the list is left, never under the caret.
     this._root.addEventListener("focusout", (e) => {
       if (!e.target.dataset?.period || e.relatedTarget?.dataset?.period) return;
@@ -1143,9 +1204,9 @@ class RoomThermostatPage extends HTMLElement {
     // An open list closes on a click anywhere else, as a list does — including
     // outside this page, where the shadow root never hears it.
     this._outside = (e) => {
-      if (!this._s.pk && !this._s.openDd && !this._s.openInfo) return;
+      if (!this._s.pk && !this._s.openDd && !this._s.openInfo && !this._s.ac) return;
       if (e.composedPath().includes(this)) return;
-      Object.assign(this._s, { pk: null, openDd: null, openInfo: null });
+      Object.assign(this._s, { pk: null, openDd: null, openInfo: null, ac: null, acq: "" });
       this._render();
     };
   }
@@ -1308,7 +1369,12 @@ class RoomThermostatPage extends HTMLElement {
 
   async _load() {
     try {
-      const record = await this._hass.callWS({ type: "room_thermostat/rooms/list" });
+      const [record, areas] = await Promise.all([
+        this._hass.callWS({ type: "room_thermostat/rooms/list" }),
+        // The page works without it (an area line and the picker are all it adds).
+        this._hass.callWS({ type: "room_thermostat/areas" }).catch(() => null),
+      ]);
+      this._areas = areas && Array.isArray(areas.areas) ? areas : null;
       this._rooms = record.rooms || [];
       this._house = record.house || {};
       if (this._error === LOST) this._error = null;
@@ -1341,7 +1407,7 @@ class RoomThermostatPage extends HTMLElement {
     const same = was && was.view === route.view && was.id === route.id;
     this._s.route = route;
     if (route.view === "house") this._s.houseTab = route.tab;
-    Object.assign(this._s, { openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, hmPend: null });
+    Object.assign(this._s, { openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, hmPend: null, ...AREA_UI, autoPicked: {} });
     // The schedule editor belongs to one room's Now; anywhere else it is closed.
     if (!(route.view === "room" && route.tab === "now" && this._se?.id === route.id)) this._se = null;
     this._fieldErr = null;
@@ -1373,8 +1439,10 @@ class RoomThermostatPage extends HTMLElement {
       // A record from before schedules has none; the draft starts from the empty one, which is no change.
       const room = found ? { ...found, schedule: found.schedule || clone(SCHED_EMPTY) } : null;
       this._s.schedList = "weekdays";
+      if (room && !Array.isArray(room.areas)) room.areas = [];
       this._saved = room ? clone(room) : null;
       this._draft = room ? clone(room) : null;
+      this._suggestInto();
     } else if (r.view === "house" && r.tab === "season") {
       this._saved = clone(this._house);
       this._draft = clone(this._house);
@@ -1438,6 +1506,198 @@ class RoomThermostatPage extends HTMLElement {
     const ent = h.entities?.[entityId];
     const areaId = ent?.area_id || (ent?.device_id ? h.devices?.[ent.device_id]?.area_id : null);
     return areaId ? h.areas?.[areaId]?.name || "" : "";
+  }
+
+  // ---- areas (0.24): a room is one or more Home Assistant areas ------------------------------------
+
+  async _loadAreas() {
+    try {
+      const areas = await this._hass.callWS({ type: "room_thermostat/areas" });
+      this._areas = areas && Array.isArray(areas.areas) ? areas : null;
+    } catch (_e) { return; }
+    // Arrived after the screen opened: a room with no areas yet gets its suggestion now.
+    if (this._suggestInto()) this._render();
+    else if (!this._editing()) this._render();
+  }
+
+  /** area id → {id, name, room, sensors, …} from the areas command; Home Assistant's own list as a fallback. */
+  _areaIdx() {
+    if (this._areaMap && this._areaMap.src === this._areas) return this._areaMap.idx;
+    const idx = {};
+    for (const a of this._areas?.areas || []) idx[a.id] = a;
+    this._areaMap = { src: this._areas, idx };
+    return idx;
+  }
+
+  /** An area by id (a loop may send {id, name}); its id when Home Assistant no longer has it. */
+  areaName(a) {
+    if (a && typeof a === "object") return a.name || this.areaName(a.id);
+    return this._areaIdx()[a]?.name || this._hass?.areas?.[a]?.name || String(a ?? "");
+  }
+
+  /** Every area, by name. */
+  _allAreas() {
+    return Object.values(this._areaIdx()).slice().sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** The room an area is, from the record (so a save shows at once), or null. */
+  _ownerOf(areaId) {
+    return (this._rooms || []).find((r) => (r.areas || []).includes(areaId)) || null;
+  }
+
+  /** The areas suggested for a room that has none yet, still free. Offered, never saved here. */
+  _suggestedFor(roomId) {
+    const room = this._room(roomId);
+    if (!room || (room.areas || []).length) return [];
+    return (this._areas?.suggestions?.[roomId] || []).filter((a) => this._areaIdx()[a] && !this._ownerOf(a));
+  }
+
+  /** Room · Settings of a room with no areas: its suggestion fills the picker, dashed, as an unsaved change. */
+  _suggestInto() {
+    const r = this._s.route;
+    const d = this._draft;
+    if (!d || r.view !== "room" || r.tab !== "settings" || r.id === "new" || (d.areas || []).length || (this._saved?.areas || []).length) return false;
+    const sug = this._suggestedFor(r.id);
+    if (!sug.length) return false;
+    d.areas = sug.slice();
+    this._s.areaSug = true;
+    return true;
+  }
+
+  /** The temperature (or humidity) sensors placed in these areas: [{id, area}]. */
+  _areaSensors(ids, kind = "temperature") {
+    const out = [];
+    for (const id of ids || []) {
+      for (const sn of this._areaIdx()[id]?.sensors || []) {
+        if (sn.device_class === kind && !out.some((o) => o.id === sn.entity_id)) out.push({ id: sn.entity_id, area: id });
+      }
+    }
+    return out;
+  }
+
+  /** The area each temperature and humidity sensor is placed in. */
+  _sensorArea(entityId) {
+    for (const a of this._allAreas()) if ((a.sensors || []).some((sn) => sn.entity_id === entityId)) return a.id;
+    return null;
+  }
+
+  /** The shared area picker: tokens, a field to type in, and the areas that match. */
+  _areaPicker(key, sel, { roomId = null, suggested = false, aria = "Areas", err = "" } = {}) {
+    const open = this._s.ac === key;
+    const q = open ? this._s.acq || "" : "";
+    const toks = sel.map((id) => {
+      const name = this.areaName(id);
+      return `<span class="tok${suggested ? " sug" : ""}"><span class="tt"><span class="tn">${esc(name)}${suggested ? `<span class="sugtag"> · suggested</span>` : ""}</span></span><button type="button" class="tx" data-act="ac-drop" data-v="${esc(id)}" aria-label="Remove ${esc(name)}">×</button></span>`;
+    }).join("");
+    let menu = "";
+    if (open) {
+      const opts = this._acOptions(sel, q, roomId);
+      const hi = this._acHi(opts);
+      const mark = (name) => {
+        const i = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+        return i < 0 ? esc(name) : `${esc(name.slice(0, i))}<b>${esc(name.slice(i, i + q.length))}</b>${esc(name.slice(i + q.length))}`;
+      };
+      const list = opts.length ? opts.map((o, i) => `<button type="button" class="ac-opt${i === hi ? " hi" : ""}" role="option" aria-selected="${i === hi}" data-act="ac-pick" data-v="${esc(o.id)}"${o.owner ? " disabled" : ""}><span>${mark(o.name)}</span><span class="meta">${o.owner ? `already in ${esc(o.owner.name)}` : ""}</span></button>`).join("")
+        : `<div class="ac-none">${this._areas ? (q ? "No area matches." : "No more areas.") : "Reading Home Assistant's areas…"}</div>`;
+      menu = `<div class="ac-menu" role="listbox" aria-label="${esc(aria)}">${list}<div class="ac-foot">Areas come from Home Assistant. Missing one? Add it in Home Assistant.</div></div>`;
+    }
+    return `<div class="ac${open ? " open" : ""}${err ? " err" : ""}" data-ac="${esc(key)}"><div class="ac-box">${toks}<input type="text" data-ac-q="${esc(key)}" data-field="areas" value="${esc(q)}" placeholder="${sel.length ? "Add an area…" : "Type to find an area…"}" aria-label="${esc(aria)}" role="combobox" aria-expanded="${open}" autocomplete="off"></div>${menu}</div>`;
+  }
+
+  /** The areas the picker offers: not chosen, matching what was typed; another room's are shown but disabled. */
+  _acOptions(sel, q, roomId) {
+    const t = (q || "").trim().toLowerCase();
+    return this._allAreas().filter((a) => !sel.includes(a.id) && (!t || a.name.toLowerCase().includes(t))).map((a) => {
+      const owner = this._ownerOf(a.id);
+      return { id: a.id, name: a.name, owner: owner && owner.id !== roomId ? owner : null };
+    });
+  }
+
+  /** The highlighted option: the one the arrows moved to, or the first that can be picked. */
+  _acHi(opts) {
+    const want = Math.max(0, Math.min(this._s.acHi || 0, opts.length - 1));
+    if (opts[want] && !opts[want].owner) return want;
+    return opts.findIndex((o) => !o.owner);
+  }
+
+  _acPick(id) {
+    const d = this._draft;
+    if (!d || !id || (d.areas || []).includes(id)) return;
+    if (this._s.areaSug) this._s.areaSug = false;
+    d.areas = [...(d.areas || []), id];
+    Object.assign(this._s, { ac: null, acq: "", acHi: 0 });
+    this._clearErr("areas");
+    if (this._s.route.id === "new") this._fillFromAreas();
+    this._root.activeElement?.blur();
+    this._render();
+  }
+
+  _acDrop(id) {
+    const d = this._draft;
+    if (!d) return;
+    if (this._s.areaSug) this._s.areaSug = false;
+    d.areas = (d.areas || []).filter((x) => x !== id);
+    this._clearErr("areas");
+    if (this._s.route.id === "new") {
+      // A sensor offered by the area goes with it, unless it was chosen by hand.
+      const auto = this._s.autoPicked || {};
+      for (const [sensor, area] of Object.entries(auto)) {
+        if (area !== id) continue;
+        delete auto[sensor];
+        if (sensor === d.humidity_sensor) d.humidity_sensor = null;
+        else this._dropSensor(sensor);
+      }
+      this._fillFromAreas();
+    }
+    this._render();
+  }
+
+  /** Add room: the name follows the areas until it is typed in, and the areas' sensors are used. */
+  _fillFromAreas() {
+    const d = this._draft;
+    if (!this._s.nameTouched) d.name = nameFromAreas((d.areas || []).map((a) => this.areaName(a)));
+    const auto = this._s.autoPicked || (this._s.autoPicked = {});
+    if (!sensorsOf(d).length && !d.follow) {
+      const first = this._areaSensors(d.areas)[0];
+      if (first) { d.temperature_sensor = first.id; auto[first.id] = first.area; this._clearErr("temperature_sensor"); }
+    }
+    if (!d.humidity_sensor) {
+      const hum = this._areaSensors(d.areas, "humidity")[0];
+      if (hum) { d.humidity_sensor = hum.id; auto[hum.id] = hum.area; }
+    }
+  }
+
+  _useSensor(id) {
+    const d = this._draft;
+    if (!d) return;
+    if (sensorsOf(d).includes(id)) this._dropSensor(id);
+    else this._pick("sensors", id);
+    delete (this._s.autoPicked || {})[id];
+    this._render();
+  }
+
+  _dropSensor(id) {
+    const d = this._draft;
+    const list = sensorsOf(d).filter((x) => x !== id);
+    d.temperature_sensor = list[0] || null;
+    d.extra_sensors = list.slice(1);
+  }
+
+  /** "Rename to Bedroom?" for a room still called "Bedroom Thermostat". */
+  _renameTo(d) {
+    const name = plainName(d.name);
+    if (!name || !/thermostat/i.test(d.name || "")) return null;
+    const area = (d.areas || []).map((a) => this.areaName(a)).find((n) => plainName(n) === name);
+    return area || null;
+  }
+
+  /** Under a room's name on the list: its areas, its suggestion, or "no area". */
+  _areaLine(room, live) {
+    const ids = room.areas || [];
+    if (ids.length) return ids.map((a) => this.areaName(a)).join(" · ");
+    if (!this._areas) return live.entityId ? this.areaOf(live.entityId) : "";
+    const sug = this._suggestedFor(room.id);
+    return sug.length ? `${sug.map((a) => this.areaName(a)).join(" · ")} · suggested` : "no area";
   }
 
   _problemRow(p, prefix = "") {
@@ -1598,6 +1858,11 @@ class RoomThermostatPage extends HTMLElement {
       this._s.pkq = "";
       closed = true;
     }
+    // So does the area list.
+    if (this._s.ac && !e.target.closest(`[data-ac="${CSS.escape(this._s.ac)}"]`)) {
+      Object.assign(this._s, { ac: null, acq: "", acHi: 0 });
+      closed = true;
+    }
     const el = e.target.closest("[data-act]");
     if (!el || el.disabled || el.dataset.act === "noop") { if (closed) this._render(); return; }
     if (el.tagName === "A") e.preventDefault();
@@ -1620,6 +1885,11 @@ class RoomThermostatPage extends HTMLElement {
       this._ck.state("house").hidden = new Set((this._rooms || []).filter((room) => room.id !== v).map((room) => room.id));
       this._go({ view: "house", tab: "history" });
     }
+    else if (act === "ac-pick" && d) this._acPick(v);
+    else if (act === "ac-drop" && d) this._acDrop(v);
+    else if (act === "rename" && d) { d.name = v; this._clearErr("name"); this._render(); }
+    else if (act === "add-more") this._set({ addMore: !this._s.addMore });
+    else if (act === "sensor-use" && d) this._useSensor(v);
     else if (act === "revert") this._revert();
     else if (act === "save") this._save();
     else if (act === "goto-err") this._gotoErr();
@@ -2012,6 +2282,36 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   _key(e) {
+    const acKey = e.target.dataset?.acQ;
+    if (acKey && this._draft) {
+      const sel = this._draft.areas || [];
+      const roomId = this._s.route.id === "new" ? null : this._s.route.id;
+      const opts = this._acOptions(sel, this._s.acq, roomId);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const dir = e.key === "ArrowDown" ? 1 : -1;
+        let i = this._acHi(opts);
+        for (let n = 0; n < opts.length; n++) { i = (i + dir + opts.length) % opts.length; if (!opts[i].owner) break; }
+        this._set({ ac: acKey, acHi: i });
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const o = opts[this._acHi(opts)];
+        if (o && !o.owner) { this._acPick(o.id); requestAnimationFrame(() => this._root.querySelector("[data-ac-q]")?.focus()); }
+        return;
+      }
+      if (e.key === "Backspace" && !e.target.value && sel.length) {
+        // The field is redrawn behind the token it lost: keep the caret in it, and never let
+        // the key fall through to the page (Safari's Back).
+        e.preventDefault();
+        this._acDrop(sel[sel.length - 1]);
+        this._root.querySelector(`[data-ac-q="${CSS.escape(acKey)}"]`)?.focus();
+        return;
+      }
+      if (e.key === "Escape") { this._set({ ac: null, acq: "", acHi: 0 }); e.target.blur(); return; }
+      if (e.key === "Tab") { Object.assign(this._s, { ac: null, acq: "", acHi: 0 }); setTimeout(() => this._render(), 0); }
+    }
     if (e.key === "Escape" && (this._s.openDd || this._s.openInfo || this._s.pk)) {
       this._set({ openDd: null, openInfo: null, pk: null, pkq: "" });
       return;
@@ -2067,6 +2367,7 @@ class RoomThermostatPage extends HTMLElement {
   _input(e) {
     const el = e.target;
     if (el.dataset.pkSearch !== undefined) { this._s.pkq = el.value; this._render(); return; }
+    if (el.dataset.acQ !== undefined) { if (e.type === "input") this._set({ ac: el.dataset.acQ, acq: el.value, acHi: 0 }); return; }
     if (el.dataset.hm) { this._hmInput(el, e.type); return; }
     if (el.dataset.hx !== undefined) { this._hxInput(el, e); return; }
     const sd = this._sd();
@@ -2102,6 +2403,8 @@ class RoomThermostatPage extends HTMLElement {
       if (el.value === "" || !Number.isFinite(n)) return;
       d[field] = Math.round(n * Number(el.dataset.scale || 1) * 1000) / 1000;
     } else d[field] = el.value;
+    // Add room: a name typed in is kept; emptied, it follows the areas again.
+    if (field === "name") this._s.nameTouched = el.value.trim() !== "";
     if (this._fieldErr && this._fieldErr.field === field) { this._fieldErr = null; this._render(); return; }
     if (e.type === "change") this._render();
     else this._refreshSaveBar();
@@ -2214,7 +2517,7 @@ class RoomThermostatPage extends HTMLElement {
     this._draft = this._saved ? clone(this._saved) : null;
     this._error = null;
     this._fieldErr = null;
-    Object.assign(this._s, { pk: null, openDd: null, confirmDelete: false, sug: "pending" });
+    Object.assign(this._s, { pk: null, openDd: null, confirmDelete: false, sug: "pending", ...AREA_UI, autoPicked: {} });
     this._render();
   }
 
@@ -2249,8 +2552,12 @@ class RoomThermostatPage extends HTMLElement {
           this._busy = false;
           this._go({ view: "room", id: room.id, tab: "settings" }, { scroll: false });
         }
+        if (!Array.isArray(room.areas)) room.areas = [];
         this._saved = clone(room);
         this._draft = clone(room);
+        this._s.areaSug = false;
+        // Which room each area is, and the suggestions left, have changed.
+        this._loadAreas();
       }
       this._fieldErr = null;
       this._savedAt = Date.now();
@@ -2312,6 +2619,7 @@ class RoomThermostatPage extends HTMLElement {
     try {
       await this._hass.callWS({ type: "room_thermostat/rooms/delete", room_id: r.id });
       this._rooms = this._rooms.filter((room) => room.id !== r.id);
+      this._loadAreas();
       this._busy = false;
       this._go({ view: "rooms" });
     } catch (err) {
@@ -2384,13 +2692,17 @@ class RoomThermostatPage extends HTMLElement {
     if (this._s.pk !== key) return "";
     const q = (this._s.pkq || "").toLowerCase();
     // Capped: a house has thousands of entities, and a list that long is slower to draw than to scroll.
+    // Sensors placed in the room's areas come first (0.24), and say where they are.
+    const mine = new Set(["sensor", "temp", "hum"].includes(kind) ? this._draft?.areas || [] : []);
+    const where = {};
+    if (mine.size) for (const id of mine) for (const sn of this._areaIdx()[id]?.sensors || []) where[sn.entity_id] = this.areaName(id);
     const states = Object.values(this._hass?.states || {}).filter((st) => this._fits(st, kind))
-      .map((st) => ({ id: st.entity_id, name: st.attributes?.friendly_name || st.entity_id }))
+      .map((st) => ({ id: st.entity_id, name: st.attributes?.friendly_name || st.entity_id, area: where[st.entity_id] || "" }))
       .filter((o) => !q || (o.name + " " + o.id).toLowerCase().includes(q))
-      .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
+      .sort((a, b) => (a.area ? 0 : 1) - (b.area ? 0 : 1) || a.name.localeCompare(b.name)).slice(0, 60);
     const clear = clearable && current ? `<button type="button" data-act="pk-clear" data-v="${esc(field)}"><b>${esc(none)}</b></button>` : "";
     return `<div class="picker" data-picker="${esc(field)}"><input class="inp" type="search" data-pk-search value="${esc(this._s.pkq || "")}" placeholder="Search entities…" autocomplete="off" aria-label="Search entities">
-      <div class="pk-results">${clear}${states.length ? states.map((o) => `<button type="button" class="${o.id === current ? "on" : ""}" data-act="pk-pick" data-v="${esc(field)}|${esc(o.id)}"><b>${esc(o.name)}</b><small>${esc(o.id)}</small></button>`).join("")
+      <div class="pk-results">${clear}${states.length ? states.map((o) => `<button type="button" class="${o.id === current ? "on" : ""}" data-act="pk-pick" data-v="${esc(field)}|${esc(o.id)}"><b>${esc(o.name)}</b><small>${esc(o.id)}${o.area ? ` · in ${esc(o.area)}` : ""}</small></button>`).join("")
         : `<div class="small" style="padding:10px 12px">Nothing of that kind${q ? " matches" : " in this house"}.</div>`}</div></div>`;
   }
 
@@ -2438,10 +2750,11 @@ class RoomThermostatPage extends HTMLElement {
 
   _appbar() {
     const r = this._s.route;
-    const save = (r.view === "room" && r.tab === "settings" && this._draft) || (r.view === "house" && r.tab === "season" && this._draft);
+    const adding = r.view === "room" && r.id === "new";
+    const save = (r.view === "room" && r.tab === "settings" && this._draft && !adding) || (r.view === "house" && r.tab === "season" && this._draft);
     const right = save ? this._saveBar() : r.view === "rooms" && this._rooms ? `<button class="btn sm" data-act="add-room">Add room</button>` : "";
     const name = r.view === "room" ? (r.id === "new" ? "New room" : this._room(r.id)?.name || "Room") : "";
-    const left = r.view === "room"
+    const left = r.view === "room" && !adding
       ? `<div class="crumb"><a href="#rooms" data-act="go" data-v="#rooms">Rooms</a><span class="sep">/</span><span class="appname">${esc(name)}</span></div>`
       : `<div class="appname">Room Thermostat</div>`;
     return `<div class="appbar"><span class="mark"></span>${left}<span class="small hide-sm">${esc(this.seasonWord())}</span><span class="spacer"></span>${right}</div>`;
@@ -2449,10 +2762,11 @@ class RoomThermostatPage extends HTMLElement {
 
   _tabs() {
     const r = this._s.route;
-    const tabs = r.view === "room"
-      ? (r.id === "new" ? [["settings", "Settings"]] : [["now", "Now"], ["history", "History"], ["settings", "Settings"]]).map(([k, label]) =>
+    // Add room is drawn on the Rooms list (canvas v63), under its tabs.
+    const tabs = r.view === "room" && r.id !== "new"
+      ? [["now", "Now"], ["history", "History"], ["settings", "Settings"]].map(([k, label]) =>
         [label, k === r.tab, `#rooms/${encodeURIComponent(r.id)}/${k}`])
-      : [["Rooms", r.view === "rooms", "#rooms"], ["House", r.view === "house", `#house/${this._s.houseTab}`]];
+      : [["Rooms", r.view === "rooms" || r.view === "room", "#rooms"], ["House", r.view === "house", `#house/${this._s.houseTab}`]];
     return `<div class="tabs" role="tablist">${tabs.map(([label, on, hash]) =>
       `<button class="${on ? "active" : ""}" role="tab" aria-selected="${on}" data-act="go" data-v="${esc(hash)}">${label}</button>`).join("")}</div>`;
   }
@@ -2471,7 +2785,10 @@ class RoomThermostatPage extends HTMLElement {
     const isFloor = (h) => ufhLoops.some((l) => l.relay === h) || h.includes("under_floor");
     const floorIds = heaters.filter(isFloor);
     const radIds = heaters.filter((h) => !isFloor(h));
-    const loops = ufhLoops.filter((l) => floorIds.includes(l.relay) || (l.rooms || []).some((m) => m.id === room.id));
+    // A loop is this room's by its relay, by Underfloor heating naming the room, or (0.24) by heating one of its areas.
+    const mine = new Set(room.areas || []);
+    const byArea = (l) => Array.isArray(l.areas) && l.areas.some((a) => mine.has(a && typeof a === "object" ? a.id : a));
+    const loops = ufhLoops.filter((l) => floorIds.includes(l.relay) || (l.rooms || []).some((m) => m.id === room.id) || byArea(l));
     for (const h of floorIds) {
       if (loops.some((l) => l.relay === h)) continue;
       const m = /(\d+)$/.exec(h);
@@ -2571,6 +2888,12 @@ class RoomThermostatPage extends HTMLElement {
     const calling = all.filter((x) => x.live.heatDemand);
     const sections = [];
 
+    // 0.24: rooms are Home Assistant areas. A house from before is asked once, plainly.
+    const noArea = this._areas?.areas?.length ? rooms.find((room) => !(room.areas || []).length) : null;
+    if (noArea) {
+      sections.push(`<div class="band"><div class="row exnote"><div class="grow small">Pick an area for each room — suggested areas are filled in.</div><button type="button" class="btn sm" data-act="go" data-v="#rooms/${esc(encodeURIComponent(noArea.id))}/settings">Review</button></div></div>`);
+    }
+
     const problems = rooms.flatMap((room) => this.problemsOf(room).map((p) => ({ p, room })))
       .sort((a, b) => (SEV[a.p.severity]?.[2] ?? 3) - (SEV[b.p.severity]?.[2] ?? 3));
     if (problems.length) {
@@ -2584,7 +2907,7 @@ class RoomThermostatPage extends HTMLElement {
     const until = house.away_until ? new Date(house.away_until) : null;
     const rows = all.map(({ room, live, heat }) => {
       const hasSensor = sensorsOf(room).length > 0;
-      const area = live.entityId ? this.areaOf(live.entityId) : "";
+      const area = this._areaLine(room, live);
       const frost = plainT(room.frost_temperature ?? 5);
       let target, next, chips;
       if (hmode === "away" || hmode === "off") {
@@ -2877,6 +3200,7 @@ class RoomThermostatPage extends HTMLElement {
     const loops = (heat.floor?.loops || []).filter((l) => !l.own);
     if (!loops.length) return `<section>${head}<div class="notlinked">This room has no floor loop.</div></section>`;
     const m = u.manifold || {};
+    const note = this._loopNote(room, loops);
     const rows = loops.map((l) => {
       const open = ["open", "opening"].includes(l.valve);
       const nm = `Loop ${l.n}${l.name && !/^loop\s*\d+$/i.test(String(l.name).trim()) ? ` · ${l.name}` : ""}`;
@@ -2894,7 +3218,31 @@ class RoomThermostatPage extends HTMLElement {
       }
       rows.push(`<div class="row tall"><div class="grow small">The coldest room opens the loop. It closes when that room reaches target, or when any room is more than ${number(margin ?? 1.5)}&nbsp;°C over its own target.</div></div>`);
     }
-    return `<section>${head}<div class="band">${rows.join("")}</div></section>`;
+    return `<section>${head}${note ? `<div class="small loopnote">${esc(note)}</div>` : ""}<div class="band">${rows.join("")}</div></section>`;
+  }
+
+  /**
+   * "Loops 1, 2, 3 and 4 heat Living Room and Kitchen": the areas each loop heats, as Underfloor
+   * heating (0.5) sends them; from an older one, the areas of the rooms on the loop, as today.
+   */
+  _loopNote(room, loops) {
+    const nums = loops.map((l) => l.n).filter((n) => n != null);
+    if (!nums.length) return "";
+    const names = [];
+    const add = (n) => { if (n && !names.includes(n)) names.push(n); };
+    for (const l of loops) {
+      if (Array.isArray(l.areas)) { l.areas.forEach((a) => add(this.areaName(a))); continue; }
+      const ids = (l.rooms || []).map((x) => x.id);
+      if (!ids.includes(room.id)) ids.unshift(room.id);
+      for (const id of ids) {
+        const r = this._room(id);
+        const areas = r?.areas || [];
+        if (areas.length) areas.forEach((a) => add(this.areaName(a)));
+        else add(r?.name || (l.rooms || []).find((x) => x.id === id)?.name);
+      }
+    }
+    if (!names.length) return "";
+    return `${nums.length > 1 ? `Loops ${andList(nums)} heat` : `Loop ${nums[0]} heats`} ${andList(names)}`;
   }
 
   _boilerRoom(room, live) {
@@ -2937,15 +3285,33 @@ class RoomThermostatPage extends HTMLElement {
     const hasAc = Boolean(d.cooler);
     const sections = [];
 
+    if (isNew) return this._addRoom(d);
     const controls = new Set(d.visible_controls || []);
-    sections.push(`<section><div class="sl">Room</div><div class="band"><div class="form">
-      <div class="field"><span class="fl">Name</span><input class="inp${this._fieldErrFor("name") ? " err" : ""}" type="text" data-field="name" value="${esc(d.name || "")}" aria-label="Room name" placeholder="Bedroom">${err("name")}<span class="hint">What this room is called, here and in Home Assistant.</span></div>
+    const rename = this._renameTo(d);
+    sections.push(`<section><div class="sl">Room</div><div class="band"><div class="fieldblock" data-err-at="areas">
+        <span class="fl">Areas</span>${this._areaPicker("room", d.areas || [], { roomId: d.id, suggested: this._s.areaSug, aria: "Areas of this room", err: this._fieldErrFor("areas") })}${err("areas")}
+        <span class="hint">This room's device is placed in its first area in Home Assistant.</span>
+      </div><div class="form">
+      <div class="field"><span class="fl">Name</span><input class="inp${this._fieldErrFor("name") ? " err" : ""}" type="text" data-field="name" value="${esc(d.name || "")}" aria-label="Room name" placeholder="Bedroom">${err("name")}${rename
+        ? `<div><button type="button" class="btn sm" data-act="rename" data-v="${esc(rename)}">Rename to ${esc(rename)}?</button></div>` : `<span class="hint">What this room is called, here and in Home Assistant.</span>`}</div>
       <div class="field"><span class="fl">Air conditioner controls to show</span><div class="chips">${CONTROLS.map(([k, label]) =>
         `<button type="button" class="chip${controls.has(k) ? "" : " off"}" data-act="control" data-v="${k}" aria-pressed="${controls.has(k)}"${hasAc ? "" : " disabled"}>${label}</button>`).join("")}</div>
         <span class="hint">${hasAc ? "Hide anything the unit reports but you never use." : "Set an air conditioner below to choose its controls."}</span></div>
     </div></div></section>`);
 
     sections.push(this._sensorsSection(d, isNew));
+    sections.push(...this._restSections(d, hasAc));
+    if (!isNew) {
+      sections.push(`<section><div class="band">${this._s.confirmDelete
+        ? `<div class="confirm" role="alertdialog"><div class="grow"><b>Remove ${esc(d.name || "this room")}?</b><div class="small">Its thermostat, its sensors and its device go with it. The heaters and the air conditioner stay, in their last state.</div></div><button class="btn sm quiet" data-act="delete-cancel">Cancel</button><button class="btn sm danger" data-act="delete"${this._busy ? " disabled" : ""}>Remove room</button></div>`
+        : `<div class="danger-zone"><div class="grow small" style="flex:1">Removing the room stops controlling its devices. They keep their last state.</div><button class="btn dangerq" data-act="delete-ask">Remove room</button></div>`}</div></section>`);
+    }
+    return `<main>${sections.join("")}</main>`;
+  }
+
+  /** Windows, heat sources, the air conditioner's boost, keeping warm, heating and cooling. */
+  _restSections(d, hasAc) {
+    const sections = [];
     sections.push(this._windowsSection(d));
     sections.push(this._sourcesSection(d, hasAc));
 
@@ -2987,11 +3353,49 @@ class RoomThermostatPage extends HTMLElement {
       <div class="field"><span class="fl">Minimum rest</span>${this._num("cool_min_off", d.cool_min_off, { scale: 60, step: 5, min: 0, max: 60, unit: "min", aria: "Cool minimum rest" })}</div>
     </div><div class="row tall${hasAc ? "" : " dim"}"><div class="grow"><div>Correct the unit's setpoint for its sensor error</div><div class="sub">Only for a unit whose sensor is steadily off by a fixed amount.</div></div>${this._check("offset_correction", d.offset_correction === true, "On", { disabled: !hasAc })}</div></div></section>`;
     sections.push(`<div class="split">${heating}${cooling}</div>`);
+    return sections;
+  }
 
-    if (!isNew) {
-      sections.push(`<section><div class="band">${this._s.confirmDelete
-        ? `<div class="confirm" role="alertdialog"><div class="grow"><b>Remove ${esc(d.name || "this room")}?</b><div class="small">Its thermostat, its sensors and its device go with it. The heaters and the air conditioner stay, in their last state.</div></div><button class="btn sm quiet" data-act="delete-cancel">Cancel</button><button class="btn sm danger" data-act="delete"${this._busy ? " disabled" : ""}>Remove room</button></div>`
-        : `<div class="danger-zone"><div class="grow small" style="flex:1">Removing the room stops controlling its devices. They keep their last state.</div><button class="btn dangerq" data-act="delete-ask">Remove room</button></div>`}</div></section>`);
+  /**
+   * Add room (canvas v63): areas first; the name fills from them; the sensors placed in them are
+   * offered, the first used. Everything else is as it is in a room's Settings, folded away.
+   */
+  _addRoom(d) {
+    const err = (f) => ferrHtml(this._fieldErrFor(f));
+    const areas = d.areas || [];
+    const used = sensorsOf(d);
+    const offered = this._areaSensors(areas);
+    const rows = [...offered, ...used.filter((id) => !offered.some((o) => o.id === id)).map((id) => ({ id, area: this._sensorArea(id) }))].map((o) => {
+      const on = used.includes(o.id);
+      const st = this._hass?.states?.[o.id];
+      const ok = st && Number.isFinite(Number(st.state));
+      const where = [o.area ? `in ${this.areaName(o.area)}` : "", ok ? `${number(st.state)} °C now` : "no reading"].filter(Boolean).join(" · ");
+      return `<div class="sug"><div class="grow"><div class="mono">${esc(o.id)}</div><div class="small">${esc(where)}</div></div><button type="button" class="btn sm${on ? " quiet" : ""}" data-act="sensor-use" data-v="${esc(o.id)}" aria-pressed="${on}">${on ? "Used ✓" : "Use"}</button></div>`;
+    }).join("");
+    const others = (this._rooms || []).filter((x) => x.temperature_sensor);
+    const follow = used.length ? "" : `<div class="fb-row"><div class="grow small" style="flex:1 1 220px">No sensor of its own? It can follow another room: its heat runs whenever that room calls for heat.</div>${
+      this._dd("follow", [["", "Don't follow"], ...others.map((x) => [x.id, x.name])], d.follow || "", { aria: "Room to follow", right: true })}</div>`;
+    const top = ["areas", "name", "temperature_sensor", "extra_sensors", "humidity_sensor", "follow"];
+    // A refusal about something folded away opens it, or the field it names could not be seen.
+    const more = this._s.addMore || Boolean(this._fieldErr && !top.includes(this._fieldErr.field));
+    const foot = `<div class="row"><span class="spacer"></span><button type="button" class="btn sm quiet" data-act="go" data-v="#rooms">Cancel</button><button type="button" class="btn sm primary" id="save-btn" data-act="save"${this._busy ? " disabled" : ""}>Add room</button></div>`;
+    const sections = [`<section><div class="sl">Add room</div><div class="band">
+      <div class="fieldblock" data-err-at="areas"><span class="fl">Areas</span>${this._areaPicker("new", areas, { aria: "Areas of the new room", err: this._fieldErrFor("areas") })}${err("areas")}
+        <span class="hint">One room can cover several areas, such as an open living room and kitchen. An area belongs to one room only.</span></div>
+      <div class="fieldblock"><span class="fl">Name</span><input class="inp${this._fieldErrFor("name") ? " err" : ""}" style="max-width:360px" type="text" data-field="name" value="${esc(d.name || "")}" aria-label="Room name" placeholder="Bedroom">${err("name")}
+        <span class="hint">${areas.length ? "Filled in from the areas. Change it if you like." : "Pick the areas first, and the name fills in from them."}</span></div>
+      <div class="fieldblock"><span class="fl">Sensors <span style="font-weight:400">— the room is controlled against their average</span></span>
+        ${rows}${areas.length && !offered.length ? `<span class="small">No temperature sensor in these areas yet.</span>` : ""}
+        <div class="fb-row">${this._pickBtn("sensor", "sensors", null, "Add temperature sensor")}<span class="fb-hum"><span class="small">Humidity</span><span class="id" title="${esc(d.humidity_sensor || "")}">${esc(d.humidity_sensor || "none")}</span>${this._pickBtn("hum", "humidity_sensor", d.humidity_sensor, d.humidity_sensor ? "Change" : "Choose")}</span></div>
+        ${this._pickerPanel("sensor", "sensors", null, "sensor")}${this._pickerPanel("hum", "humidity_sensor", d.humidity_sensor, "hum", { clearable: true, none: "No humidity sensor" })}
+        ${follow}${err("temperature_sensor")}${err("extra_sensors")}${err("follow")}
+      </div>
+      <button type="button" class="collapsed" data-act="add-more" aria-expanded="${more}"><span style="font-weight:600;color:var(--ink)">Windows, heat sources, schedule and the rest</span><span class="spacer"></span><span>as today</span><span aria-hidden="true">${more ? "▴" : "▾"}</span></button>
+      ${more ? "" : foot}
+    </div></section>`];
+    if (more) {
+      sections.push(...this._restSections(d, Boolean(d.cooler)));
+      sections.push(`<section><div class="band">${foot}</div></section>`);
     }
     return `<main>${sections.join("")}</main>`;
   }
@@ -3069,7 +3473,10 @@ class RoomThermostatPage extends HTMLElement {
     const isRelay = (h) => relays.has(h) || h.includes("under_floor");
     const out = [];
     if (d.floor === true) {
-      const loops = (ufh?.loops || []).filter((l) => (l.rooms || []).some((m) => m.id === d.id));
+      // The loops that heat the room's saved areas (0.24), or that name the room.
+      const mine = new Set(this._room(d.id)?.areas || []);
+      const loops = (ufh?.loops || []).filter((l) => (l.rooms || []).some((m) => m.id === d.id)
+        || (Array.isArray(l.areas) && l.areas.some((a) => mine.has(a && typeof a === "object" ? a.id : a))));
       const nums = loops.map((l) => l.n).filter((n) => n != null);
       const ids = loops.map((l) => l.relay).filter(Boolean).join(" · ");
       const sub = !this._house?.ufh_link ? "Link Underfloor heating to choose this room's loops."
