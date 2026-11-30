@@ -130,12 +130,17 @@ class RoomProblem(BinarySensorEntity):
         # An entity with no state yet (its integration still loading after a
         # restart) gets the same 5 min grace as one that went unavailable,
         # counted from when this sensor started.
-        state = self.hass.states.get(room.temperature_sensor) if room.temperature_sensor else None
-        if state is None:
-            reading = problems.Reading("unavailable", self._started, self._started) if room.temperature_sensor else None
-        else:
-            reading = problems.Reading(state.state, state.last_changed.timestamp(),
-                                       getattr(state, "last_reported", state.last_updated).timestamp())
+        readings = []
+        for entity_id in (s for s in (room.temperature_sensor, *room.extra_sensors) if s):
+            state = self.hass.states.get(entity_id)
+            if state is None:
+                readings.append(problems.Reading("unavailable", self._started, self._started, entity_id))
+            else:
+                readings.append(problems.Reading(
+                    state.state, state.last_changed.timestamp(),
+                    getattr(state, "last_reported", state.last_updated).timestamp(), entity_id))
+        windows = [problems.WindowState(w, st.state, st.last_changed.timestamp())
+                   for w in room.windows if (st := self.hass.states.get(w)) is not None]
         devices = []
         for entity_id, kind in [*((h, "heater") for h in room.heaters),
                                 *(((room.cooler, "cooler"),) if room.cooler else ())]:
@@ -143,7 +148,23 @@ class RoomProblem(BinarySensorEntity):
             name = (st.attributes.get("friendly_name") if st else None) or entity_id
             devices.append(problems.Device(entity_id, name, kind, st.state if st else "unavailable",
                                            st.last_changed.timestamp() if st else self._started))
-        return problems.room_problems(reading, devices, self._humidity, now)
+        return problems.room_problems(
+            readings, devices, self._humidity, now, stale=room.stale_minutes * 60.0,
+            follows=bool(room.follow), windows=windows, window_delay=room.window_delay_min * 60.0,
+            paused=self._paused_word(room), frost=room.frost_temperature)
+
+    def _paused_word(self, room) -> str | None:
+        """What an open window stops in this room right now, as the climate entity runs."""
+        from homeassistant.helpers import entity_registry as er
+
+        entity_id = er.async_get(self.hass).async_get_entity_id("climate", DOMAIN, self.room_id)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        mode = state.state if state else None
+        if mode in ("heat", "heat_cool"):
+            return "heating"
+        if mode == "cool" and room.window_pause_cooling:
+            return "cooling"
+        return None
 
     @callback
     def _refresh(self, _now=None) -> None:

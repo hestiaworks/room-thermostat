@@ -70,7 +70,9 @@ from .const import (
     DEFAULT_WARM_OFF,
     DEFAULT_WARM_ON,
     DOMAIN,
+    SIGNAL_CALL,
     SIGNAL_DEMAND,
+    SIGNAL_FLOOR,
     SENSOR_LOST_SECONDS,
     SIGNAL_ROOM,
     SIGNAL_ROOMS,
@@ -141,6 +143,27 @@ async def async_setup_entry(
     platform.async_register_entity_service("end_hold", None, "async_end_hold")
 
 
+def sensor_readings(hass: HomeAssistant, entity_ids: list[str], stale_s: float,
+                    now: float) -> list[dict[str, Any]]:
+    """Each sensor's value, and whether it is live: a number that reported
+    within the room's silent limit. A silent one keeps its last value here,
+    for the page, but is left out of the average."""
+    out = []
+    for entity_id in entity_ids:
+        value = _number(hass, entity_id)
+        state = hass.states.get(entity_id)
+        reported = getattr(state, "last_reported", None) or (state.last_updated if state else None)
+        at = reported.timestamp() if reported else None
+        live = value is not None and at is not None and now - at < stale_s
+        out.append({"entity_id": entity_id, "value": value, "live": live, "last_reported": at})
+    return out
+
+
+def average(readings: list[dict[str, Any]]) -> float | None:
+    values = [r["value"] for r in readings if r["live"]]
+    return round(sum(values) / len(values), 2) if values else None
+
+
 def _number(hass: HomeAssistant, entity_id: str | None) -> float | None:
     """A source reading, or None if it is missing or not a number."""
     if not entity_id:
@@ -193,8 +216,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._lost_since: float | None = None
         # A target set by hand while the schedule runs: {"target", "until" (ISO)}.
         self._hold: dict[str, Any] | None = None
+        # Whether the hold ends at the next change (re-worked when the schedule is edited).
+        self._hold_next = False
         # The (period start, temperature) last put into the target.
         self._applied: tuple[datetime, float] | None = None
+        self._decision: control.Decision | None = None
+        self._floor_sent: dict[str, Any] | None = None
         # A device per room, so its thermostat and its demand sensor group
         # together and both take the room's name.
         self._attr_device_info = DeviceInfo(
@@ -219,6 +246,28 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         return self._room.temperature_sensor
 
     @property
+    def _sensors(self) -> list[str]:
+        """Every temperature sensor, the first one first."""
+        room = self._room
+        return [s for s in (room.temperature_sensor, *room.extra_sensors) if s]
+
+    @property
+    def _following(self) -> str | None:
+        """The room this one follows: only a room with no sensor of its own does."""
+        room = self._room
+        return room.follow if room.follow and not self._sensors else None
+
+    def _readings(self) -> list[dict[str, Any]]:
+        return sensor_readings(self.hass, self._sensors, self._room.stale_minutes * 60.0,
+                               dt_util.utcnow().timestamp())
+
+    def _window_since(self) -> float | None:
+        """When the first open window or door opened, or None while all are shut."""
+        opened = [st.last_changed.timestamp() for w in self._room.windows
+                  if (st := self.hass.states.get(w)) is not None and st.state == "on"]
+        return min(opened) if opened else None
+
+    @property
     def _humidity(self) -> str | None:
         return self._room.humidity_sensor
 
@@ -237,11 +286,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
     @property
     def hvac_modes(self) -> list[HVACMode]:
         modes = [HVACMode.OFF]
-        if self._heaters or (self._cooler and self._room.allow_ac_heat):
+        heats = bool(self._heaters) or self._room.floor
+        if heats or (self._cooler and self._room.allow_ac_heat):
             modes.append(HVACMode.HEAT)
         if self._cooler:
             modes += [HVACMode.COOL, HVACMode.DRY, HVACMode.FAN_ONLY]
-        if self._heaters and self._cooler:
+        if heats and self._cooler:
             modes.append(HVACMode.HEAT_COOL)
         return modes
 
@@ -252,7 +302,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             | ClimateEntityFeature.TURN_ON
             | ClimateEntityFeature.TURN_OFF
         )
-        if self._heaters and self._cooler:
+        if (self._heaters or self._room.floor) and self._cooler:
             features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         for control, attribute, flag in (
             ("fan_mode", "fan_modes", ClimateEntityFeature.FAN_MODE),
@@ -321,9 +371,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         diagnosed from one state dump rather than from guesswork."""
         watched = [
             entity
-            for entity in (self._sensor, self._humidity, self._cooler, *self._heaters)
+            for entity in (*self._sensors, self._humidity, self._cooler, *self._heaters)
             if entity
         ]
+        room = self._room
+        decision = self._decision
+        since = self._window_since()
         heating_season, cooling_season = seasons.allowed(self.hass)
         missing = [
             entity
@@ -353,6 +406,18 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             "scheduled_target": (cur[0] if (cur := scheduled_now(self._room.schedule, dt_util.now())) else None),
             "next_change": ({"at": nxt[0].isoformat(), "temp": nxt[1]} if (nxt := self._next_change()) else None),
             "hold": dict(self._hold) if self._hold else None,
+            # 0.22: what the page draws for sensors, windows and the heat sources.
+            "sensor_count": len(self._sensors),
+            "sensors": self._readings(),
+            "window_open": since is not None,
+            "window_since": since,
+            "window_paused": bool(decision and decision.window_paused),
+            "ac_boosting": bool(decision and decision.ac_boosting),
+            "floor": room.floor,
+            "floor_demand": bool(decision and decision.floor_on),
+            "keep_warm": room.keep_warm and room.floor,
+            "follow": self._following,
+            "heat_call": bool(decision and decision.heat_call),
         }
 
     @property
@@ -370,7 +435,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
     @property
     def current_temperature(self):
-        return _number(self.hass, self._sensor)
+        return average(self._readings())
 
     @property
     def current_humidity(self):
@@ -419,6 +484,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         nxt = self._next_change()
         if nxt is not None and self._heats_on_schedule():
             self._hold = {"target": self._heating_target(), "until": nxt[0].isoformat()}
+            self._hold_next = True
         await self._apply()
 
     # --- schedule and hold -------------------------------------------------
@@ -468,6 +534,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         until = dt_util.now() + timedelta(minutes=minutes) if minutes else nxt[0]
         self._set_heating_target(float(temperature))
         self._hold = {"target": float(temperature), "until": until.isoformat()}
+        self._hold_next = not minutes
         await self._apply()
 
     async def async_end_hold(self) -> None:
@@ -508,6 +575,13 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         return control.RoomConfig(
             has_cooler=bool(self._cooler),
             has_heater=bool(self._heaters),
+            has_floor=room.floor,
+            boost_start=room.boost_start,
+            boost_stop=room.boost_stop,
+            window_delay=room.window_delay_min * 60.0,
+            window_pause_cooling=room.window_pause_cooling,
+            keep_warm=room.keep_warm,
+            keep_warm_margin=room.keep_warm_margin,
             cooling_strategy=room.cooling_strategy,
             offset_correction=room.offset_correction,
             parked_setpoint=room.parked_setpoint,
@@ -548,16 +622,22 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         now = dt_util.utcnow().timestamp()
         self._follow_schedule()
         hvac_mode, target, low, high = self._request()
+        reading = average(self._readings())
+        leader = self._following
+        call = self.hass.data[DOMAIN].get("calls", {}).get(leader) if leader else None
         decision = control.decide(
             self._config(),
             control.Readings(
-                room_temperature=_number(self.hass, self._sensor),
+                room_temperature=reading,
                 room_humidity=_number(self.hass, self._humidity),
                 cooler_temperature=(
                     self._cooler_attribute("current_temperature")
                     if self._cooler
                     else None
                 ),
+                window_open_since=self._window_since(),
+                follow_call=(bool(call and call[0]) if leader else None),
+                follow_frost=bool(call and call[1]),
             ),
             control.Request(
                 hvac_mode=hvac_mode,
@@ -569,6 +649,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             now=now,
         )
         self._state = decision.state
+        self._decision = decision
         self._action = ACTIONS[decision.hvac_action]
         self._schedule_retry(decision.retry_after)
         self._frost = decision.frost_active
@@ -576,16 +657,49 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
         await self._command(decision)
 
-        if decision.heat_demand != self._demand:
+        demand_changed = decision.heat_demand != self._demand
+        if demand_changed:
             self._demand = decision.heat_demand
             self.hass.data[DOMAIN].setdefault(self._room_id, {})["demand"] = (
                 self._demand
             )
+        # Written before anyone is told, so what they read back (the boiler's
+        # reason reads this room's target) is this decision and not the last.
+        self.async_write_ha_state()
+        if demand_changed:
             async_dispatcher_send(
                 self.hass, SIGNAL_DEMAND, self._room_id, self._demand
             )
 
-        self.async_write_ha_state()
+        # The rooms that follow this one obey its call.
+        calls = self.hass.data[DOMAIN].setdefault("calls", {})
+        call = (decision.heat_call, decision.frost_active)
+        if calls.get(self._room_id) != call:
+            calls[self._room_id] = call
+            async_dispatcher_send(self.hass, SIGNAL_CALL, self._room_id)
+
+        self._publish_floor(decision, reading, hvac_mode, target, low)
+
+    def _publish_floor(self, decision: control.Decision, reading: float | None,
+                       hvac_mode: str, target: float, low: float) -> None:
+        """What a floor room asks Underfloor heating for; None once it is not a floor room.
+
+        The window goes as it is, at once: Underfloor heating applies its own,
+        longer delay, because a floor barely cools in a short airing.
+        """
+        payload = None
+        if self._room.floor:
+            effective = None if hvac_mode == "off" else low if hvac_mode == "heat_cool" else target
+            payload = {
+                "room": self._room_id, "demand": decision.floor_on, "temperature": reading,
+                "target": effective, "window_open": self._window_since() is not None,
+                "frost": decision.frost_active,
+            }
+        if payload == self._floor_sent:
+            return
+        self._floor_sent = payload
+        self.hass.data[DOMAIN].setdefault("floor", {})[self._room_id] = payload
+        async_dispatcher_send(self.hass, SIGNAL_FLOOR, self._room_id, payload)
 
     async def _command(self, decision: control.Decision) -> None:
         """Issue only the calls that would change something.
@@ -691,7 +805,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         watched = [
             entity
             for entity in (
-                self._sensor,
+                *self._sensors,
+                *self._room.windows,
                 self._humidity,
                 self._cooler,
                 # A season flipping is acted on at once rather than at the next
@@ -722,8 +837,22 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         if room_id != self._room_id:
             return
         self._attr_name = self._room.name
+        if self._hold is not None and self._hold_next:
+            # Held "until the next change": the change may have moved.
+            nxt = self._next_change()
+            if nxt is None:
+                self._hold = None
+                self._hold_next = False
+                self._applied = None
+            else:
+                self._hold = {**self._hold, "until": nxt[0].isoformat()}
         self._resubscribe()
         self.hass.async_create_task(self._apply())
+
+    @callback
+    def _call_changed(self, room_id: str) -> None:
+        if room_id == self._following:
+            self.hass.async_create_task(self._apply())
 
     def _report_sensor(self, lost: bool, now: float) -> None:
         """A heating system that fails silent in winter is not acceptable.
@@ -749,7 +878,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 translation_key="sensor_lost",
                 translation_placeholders={
                     "room": self._room.name,
-                    "sensor": self._sensor or "",
+                    "sensor": ", ".join(self._sensors),
                 },
             )
 
@@ -763,6 +892,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             if isinstance(hold, dict) and isinstance(hold.get("target"), (int, float)) \
                     and (until := dt_util.parse_datetime(str(hold.get("until")))) and until > dt_util.now():
                 self._hold = {"target": float(hold["target"]), "until": until.isoformat()}
+                nxt = self._next_change()
+                self._hold_next = nxt is not None and nxt[0] == until
                 if self._heats_on_schedule():
                     self._set_heating_target(self._hold["target"])
 
@@ -770,6 +901,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self.async_on_remove(lambda: self._unwatch())
         self.async_on_remove(
             async_dispatcher_connect(self.hass, SIGNAL_ROOM, self._room_changed)
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_CALL, self._call_changed)
         )
         # The house record changed: the house mode may have.
         self.async_on_remove(
@@ -779,4 +913,14 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             async_track_time_interval(self.hass, self._wake, TICK)
         )
         self.async_on_remove(lambda: self._schedule_retry(None))
+        self.async_on_remove(self._drop_floor)
         await self._apply()
+
+    @callback
+    def _drop_floor(self) -> None:
+        """A room taken away stops asking Underfloor heating at once. Not on a
+        reload or a restart: the room is still there, and will ask again."""
+        store = self.hass.data.get(DOMAIN, {}).get("store")
+        if self._floor_sent is not None and store is not None and store.room(self._room_id) is None:
+            self._floor_sent = None
+            async_dispatcher_send(self.hass, SIGNAL_FLOOR, self._room_id, None)

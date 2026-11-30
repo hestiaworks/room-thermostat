@@ -318,3 +318,28 @@ async def test_a_house_setting_that_makes_no_sense_is_refused_at_the_field(
     assert error["code"] == f"invalid:{field}"
     assert error["message"]
     assert hass.data[DOMAIN]["store"].house.heat_limit == 16.0
+
+
+async def test_a_room_that_follows_another_is_checked_against_the_house(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    await house(hass)
+    store = hass.data[DOMAIN]["store"]
+    lead = await store.async_add_room(
+        {"name": "Living", "temperature_sensor": "sensor.living", "heaters": ["switch.a"]})
+    hall = await store.async_add_room(
+        {"name": "Hall", "temperature_sensor": "sensor.hall", "heaters": ["switch.b"]})
+    await hass.async_block_till_done()
+    error = await _refusal(hass, hass_ws_client, {
+        "type": "room_thermostat/rooms/update", "room_id": hall.id,
+        "room": {"temperature_sensor": None, "follow": "nowhere"},
+    })
+    assert error["code"] == "invalid:follow"
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "room_thermostat/rooms/update", "room_id": hall.id,
+                            "room": {"temperature_sensor": None, "follow": lead.id}})
+    message = await client.receive_json()
+    assert message["success"], message
+    assert store.room(hall.id).follow == lead.id
+    await hass.async_block_till_done()

@@ -51,6 +51,10 @@ DEFAULT_FROST_TEMPERATURE = 5.0
 DEFAULT_FROST_RECOVERY = 1.0
 
 SIGNAL_DEMAND = "room_thermostat_demand"
+# A room's heat call changed (room id): the rooms that follow it look again.
+SIGNAL_CALL = "room_thermostat_call"
+# What a floor room asks Underfloor heating for (room id, payload or None).
+SIGNAL_FLOOR = "room_thermostat_floor"
 # The blind duty cycle used when a room's sensor is unavailable: ten minutes of
 # heat an hour, which cannot overheat a room quickly nor let one freeze slowly.
 DEFAULT_WARM_ON = 600.0

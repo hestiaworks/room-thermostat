@@ -132,6 +132,20 @@ class RoomConfig:
     # fire on the very evenings the lockout exists to suppress.
     heat_override: float = 4.0
     cool_override: float = 4.0
+    # 0.22. Every default is "as before": no floor, no window, no keep-warm.
+    # Heated by Underfloor heating: the room asks it for floor heat, and the
+    # loops are Underfloor heating's to drive.
+    has_floor: bool = False
+    # With other heat sources the air conditioner only boosts: on below
+    # target - boost_start, off again at target - boost_stop.
+    boost_start: float = 1.0
+    boost_stop: float = 0.3
+    # Seconds a window must be open before radiators and the unit pause.
+    window_delay: float = 60.0
+    window_pause_cooling: bool = True
+    # Keep the floor asking all heating season unless the room passes target + margin.
+    keep_warm: bool = False
+    keep_warm_margin: float = 3.0
 
 
 @dataclass(frozen=True)
@@ -139,6 +153,12 @@ class Readings:
     room_temperature: float | None
     room_humidity: float | None
     cooler_temperature: float | None
+    # When the first open window or door opened, or None while all are shut.
+    window_open_since: float | None = None
+    # A room with no sensor that follows another: whether that room calls for
+    # heat, and whether it is protecting itself from frost. None: not following.
+    follow_call: bool | None = None
+    follow_frost: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +175,10 @@ class LoopState:
     heaters_changed_at: float
     cooler_on: bool
     cooler_changed_at: float
+    # The floor's own call, kept apart from the radiators': an open window
+    # pauses radiators at once but leaves the floor to Underfloor heating.
+    floor_on: bool = False
+    floor_changed_at: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -175,6 +199,15 @@ class Decision:
     # Nothing else would wake the loop at that moment.
     retry_after: float | None
     state: LoopState
+    # What Underfloor heating is asked for (set_room_demand's demand).
+    floor_on: bool = False
+    # The air conditioner heating as a boost beside other heat sources.
+    ac_boosting: bool = False
+    # A window has been open past its delay: radiators and the unit are paused.
+    window_paused: bool = False
+    # Whether the room wants heat, before any window pause: what a room that
+    # follows this one obeys.
+    heat_call: bool = False
 
 
 def _switch(
@@ -253,17 +286,35 @@ def _corrected_target(target: float, readings: Readings, config: RoomConfig) -> 
     return target - offset
 
 
-def _warm_through(state: LoopState, now: float, config: RoomConfig) -> bool:
+def _warm_through(on: bool, changed_at: float, now: float, config: RoomConfig) -> bool:
     """A blind duty cycle for a room whose sensor has gone.
 
     Deliberately slow in both directions: without a reading we cannot tell
     whether the room is at 4 degrees or 24, so this must be incapable of doing
     much harm either way while still being incapable of letting a pipe freeze.
     """
-    elapsed = now - state.heaters_changed_at
-    if state.heaters_on:
+    elapsed = now - changed_at
+    if on:
         return elapsed < config.warm_on
     return elapsed >= config.warm_off
+
+
+def _keep_warm(config: RoomConfig, room: float, target: float) -> bool:
+    """A floor kept warm all heating season, closed only above target + margin."""
+    return (
+        config.keep_warm
+        and config.has_floor
+        and config.heating_allowed
+        and room <= target + config.keep_warm_margin
+    )
+
+
+def _wants_boost(room: float, target: float, currently_on: bool, config: RoomConfig) -> bool:
+    """The air conditioner beside other heat: only when the room is clearly
+    below target, and off again short of it so the main heat finishes."""
+    if currently_on:
+        return room < target - config.boost_stop
+    return room <= target - config.boost_start
 
 
 def _cool(
@@ -305,51 +356,109 @@ def decide(
     now: float,
 ) -> Decision:
     room = readings.room_temperature
-    sensor_lost = room is None
+    # A room with no sensor of its own that follows another is not blind: it
+    # has the other room's answer.
+    following = room is None and readings.follow_call is not None
+    sensor_lost = room is None and not following
+    has_heat = config.has_heater or config.has_floor
     heaters_on = False
+    floor_on = False
     cooler: CoolerCommand | None = None
     cooler_on = False
+    boosting = False
+    heat_call = False
     mode = request.hvac_mode
     holds: list[float] = []
 
-    if mode in ("dry", "fan_only") and config.has_cooler:
+    # An open window counts once it has stayed open for the delay, so walking
+    # through a door does not. Come back when the delay is up.
+    since = readings.window_open_since
+    window_paused = since is not None and now - since >= config.window_delay
+    if since is not None and not window_paused:
+        holds.append(config.window_delay - (now - since))
+
+    def heater_switch(wants: bool) -> bool:
+        if window_paused:
+            # Paused at once, minimum run or not: the window is the reason.
+            return False
+        on, held = _switch(
+            wants, state.heaters_on, state.heaters_changed_at, now,
+            config.heat_min_on, config.heat_min_off,
+        )
+        holds.append(held)
+        return on
+
+    def floor_switch(wants: bool) -> bool:
+        # Never paused here: Underfloor heating is told about the window at
+        # once and applies its own, longer delay.
+        on, held = _switch(
+            wants, state.floor_on, state.floor_changed_at, now,
+            config.heat_min_on, config.heat_min_off,
+        )
+        holds.append(held)
+        return on
+
+    if following:
+        wants = bool(readings.follow_call) if mode in ("heat", "heat_cool") else readings.follow_frost
+        heat_call = wants
+        if config.has_heater:
+            if readings.follow_frost and window_paused:
+                heaters_on, held = _switch(
+                    True, state.heaters_on, state.heaters_changed_at, now,
+                    config.heat_min_on, config.heat_min_off,
+                )
+                holds.append(held)
+            else:
+                heaters_on = heater_switch(wants)
+        if config.has_floor:
+            floor_on = floor_switch(wants)
+        if mode in ("dry", "fan_only") and config.has_cooler:
+            cooler = CoolerCommand(hvac_mode=mode, target=None)
+
+    elif mode in ("dry", "fan_only") and config.has_cooler:
         cooler = CoolerCommand(hvac_mode=mode, target=None)
 
     elif mode == "heat" and room is not None:
         target = request.target if request.target is not None else 21.0
-        wants = _wants_heat(room, target, state.heaters_on, config) and _heat_permitted(
-            config, room, target
-        )
+        permitted = _heat_permitted(config, room, target)
+        wants = _wants_heat(room, target, state.heaters_on, config) and permitted
+        wants_floor = _wants_heat(room, target, state.floor_on, config) and permitted
+        heat_call = wants or (config.has_floor and wants_floor)
         if config.has_cooler and config.allow_ac_heat:
-            # Either/or: the unit heats this room, so the valves stay shut.
-            cooler_on, held = _switch(
-                wants,
-                state.cooler_on,
-                state.cooler_changed_at,
-                now,
-                config.cool_min_on,
-                config.cool_min_off,
-            )
-            holds.append(held)
+            if has_heat:
+                # Beside radiators or a floor the unit is a boost, not the heater.
+                ac_wants = permitted and _wants_boost(room, target, state.cooler_on, config)
+            else:
+                # Nothing else heats the room: the unit is its heater.
+                ac_wants = wants
+            if window_paused:
+                cooler_on = False
+            else:
+                cooler_on, held = _switch(
+                    ac_wants,
+                    state.cooler_on,
+                    state.cooler_changed_at,
+                    now,
+                    config.cool_min_on,
+                    config.cool_min_off,
+                )
+                holds.append(held)
             cooler = (
                 CoolerCommand(hvac_mode="heat", target=target)
                 if cooler_on
                 else CoolerCommand(hvac_mode="off", target=None)
             )
-        elif config.has_heater:
-            heaters_on, held = _switch(
-                wants,
-                state.heaters_on,
-                state.heaters_changed_at,
-                now,
-                config.heat_min_on,
-                config.heat_min_off,
-            )
-            holds.append(held)
+            boosting = cooler_on and has_heat
+        if config.has_heater:
+            heaters_on = heater_switch(wants)
+        if config.has_floor:
+            floor_on = floor_switch(wants_floor or _keep_warm(config, room, target))
 
     elif mode == "cool" and config.has_cooler and room is not None:
         target = request.target if request.target is not None else 24.0
-        if _cool_permitted(config, room, target):
+        if window_paused and config.window_pause_cooling:
+            cooler_on = False
+        elif _cool_permitted(config, room, target):
             cooler_on, cooler, held = _cool(config, readings, target, state, now)
             holds.append(held)
 
@@ -358,24 +467,24 @@ def decide(
         high = request.target_high if request.target_high is not None else 25.0
         # Below the low setpoint we heat, above the high one we cool, and
         # between them neither runs — so the two can never oppose each other.
-        if (
+        permitted = _heat_permitted(config, room, low)
+        heat_call = (
             config.has_heater
             and _wants_heat(room, low, state.heaters_on, config)
-            and _heat_permitted(config, room, low)
-        ):
-            heaters_on, held = _switch(
-                True,
-                state.heaters_on,
-                state.heaters_changed_at,
-                now,
-                config.heat_min_on,
-                config.heat_min_off,
-            )
-            holds.append(held)
-        elif (
-            config.has_cooler
+            and permitted
+        )
+        wants_floor = config.has_floor and _wants_heat(room, low, state.floor_on, config) and permitted
+        if heat_call:
+            heaters_on = heater_switch(True)
+        if config.has_floor:
+            floor_on = floor_switch(wants_floor or _keep_warm(config, room, low))
+        heat_call = heat_call or wants_floor
+        if (
+            not heat_call
+            and config.has_cooler
             and _wants_cool(room, high, state.cooler_on, config)
             and _cool_permitted(config, room, high)
+            and not (window_paused and config.window_pause_cooling)
         ):
             cooler_on, cooler, held = _cool(config, readings, high, state, now)
             holds.append(held)
@@ -387,25 +496,35 @@ def decide(
     # The blind duty cycle is a frost proxy, so it follows the heating season.
     # With no reading the override cannot rescue it either, which is the honest
     # consequence of having no thermometer.
-    if sensor_lost and config.has_heater and config.heating_allowed:
-        heaters_on = _warm_through(state, now, config)
+    if sensor_lost and has_heat and config.heating_allowed:
+        if config.has_heater:
+            warm = _warm_through(state.heaters_on, state.heaters_changed_at, now, config)
+        else:
+            warm = _warm_through(state.floor_on, state.floor_changed_at, now, config)
+        if config.has_heater:
+            heaters_on = warm
+        if config.has_floor:
+            floor_on = warm
 
     # Frost protection overrides intent, which is the point of it: a
     # thermostat switched off must not be able to freeze a pipe. It applies in
-    # every mode, and only a room with a heater can be protected.
+    # every mode, open window or not, and only a room with a heater or a floor
+    # can be protected.
     frost_active = False
-    if config.has_heater and room is not None:
+    if has_heat and room is not None:
         release = config.frost_temperature + config.frost_recovery
         below = room < config.frost_temperature
-        recovering = state.heaters_on and room < release
+        recovering = (state.heaters_on or state.floor_on) and room < release
         if below or recovering:
             frost_active = True
-            heaters_on = True
+            heaters_on = heaters_on or config.has_heater
+            floor_on = floor_on or config.has_floor
 
     if config.has_cooler and cooler is None:
         cooler = CoolerCommand(hvac_mode="off", target=None)
 
     changed_at = now if heaters_on != state.heaters_on else state.heaters_changed_at
+    floor_changed_at = now if floor_on != state.floor_on else state.floor_changed_at
     cooler_changed_at = (
         now if cooler_on != state.cooler_on else state.cooler_changed_at
     )
@@ -415,11 +534,14 @@ def decide(
         heaters_changed_at=changed_at,
         cooler_on=cooler_on,
         cooler_changed_at=cooler_changed_at,
+        floor_on=floor_on,
+        floor_changed_at=floor_changed_at,
     )
 
     # Demand means the valve has had time to physically open, not that its
-    # switch was energised.
-    demand = heaters_on and (now - changed_at) >= config.valve_travel
+    # switch was energised. The floor's loops are Underfloor heating's, which
+    # times its own actuators.
+    demand = (heaters_on and (now - changed_at) >= config.valve_travel) or floor_on
 
     if frost_active:
         action = ACTION_HEATING
@@ -429,7 +551,7 @@ def decide(
         action = ACTION_DRYING
     elif mode == "fan_only":
         action = ACTION_FAN
-    elif heaters_on or (cooler is not None and cooler.hvac_mode == "heat"):
+    elif heaters_on or floor_on or (cooler is not None and cooler.hvac_mode == "heat"):
         action = ACTION_HEATING
     elif cooler_on and cooler is not None and cooler.hvac_mode == "cool":
         action = ACTION_COOLING
@@ -446,4 +568,8 @@ def decide(
         # The soonest release, so a change is not left waiting past it.
         retry_after=min((h for h in holds if h > 0), default=None),
         state=next_state,
+        floor_on=floor_on,
+        ac_boosting=boosting,
+        window_paused=window_paused,
+        heat_call=heat_call or frost_active,
     )

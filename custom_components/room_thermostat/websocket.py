@@ -86,7 +86,8 @@ async def ws_create(hass, connection, msg) -> None:
     except ValueError as err:
         connection.send_error(msg["id"], "not_configured", str(err))
         return
-    refusal = room_refusal(msg["room"], own_entity_ids=_ours(hass))
+    refusal = room_refusal(msg["room"], own_entity_ids=_ours(hass),
+                           rooms={room.id: room for room in store.rooms})
     if refusal:
         _refuse(connection, msg["id"], refusal)
         return
@@ -114,7 +115,8 @@ async def ws_update(hass, connection, msg) -> None:
     # Validated as it will be saved, not as it arrived: the page may send one
     # field, and a single field cannot be judged on its own.
     merged = {**current.to_dict(), **msg["room"]}
-    refusal = room_refusal(merged, own_entity_ids=_ours(hass))
+    refusal = room_refusal(merged, own_entity_ids=_ours(hass),
+                           rooms={room.id: room for room in store.rooms}, room_id=msg["room_id"])
     if refusal:
         _refuse(connection, msg["id"], refusal)
         return

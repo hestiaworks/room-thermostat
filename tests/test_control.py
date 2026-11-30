@@ -346,10 +346,11 @@ def test_heat_uses_the_valves_and_never_the_unit_by_default():
     assert decision.cooler == CoolerCommand(hvac_mode="off", target=None)
 
 
-def test_allowing_the_unit_to_heat_is_either_or_not_assist():
-    """When a room heats with its air conditioner, the valves stay shut."""
+def test_allowing_the_unit_to_heat_is_either_or_when_it_is_the_only_heater():
+    """A room with nothing else to heat it heats with its air conditioner (0.22:
+    with radiators or a floor as well, the unit only boosts)."""
     decision = decide(
-        config(has_cooler=True, has_heater=True, allow_ac_heat=True),
+        config(has_cooler=True, has_heater=False, allow_ac_heat=True),
         Readings(room_temperature=18.0, room_humidity=None, cooler_temperature=20.0),
         Request(hvac_mode="heat", target=21.0, target_low=None, target_high=None),
         idle(),
@@ -923,3 +924,206 @@ def test_heat_cool_gates_its_two_halves_independently():
         now=10_000.0,
     )
     assert cold.heaters_on is False
+
+
+# --- 0.22: windows, AC boost, floor via Underfloor heating, keep warm, follow ---
+
+
+def read(t: float | None, **extra) -> Readings:
+    return Readings(room_temperature=t, room_humidity=None, cooler_temperature=None, **extra)
+
+
+def heat(target: float = 21.0) -> Request:
+    return Request(hvac_mode="heat", target=target, target_low=None, target_high=None)
+
+
+def test_with_other_heat_sources_the_air_conditioner_only_boosts():
+    """Radiators keep running; the unit joins only once the room is clearly below target."""
+    room = config(has_cooler=True, has_heater=True, allow_ac_heat=True, boost_start=1.0, boost_stop=0.3)
+    near = decide(room, read(20.5), heat(), idle(), now=1000.0)
+    assert near.heaters_on is True
+    assert near.cooler == CoolerCommand(hvac_mode="off", target=None)
+    assert near.ac_boosting is False
+
+    far = decide(room, read(19.9), heat(), idle(), now=1000.0)
+    assert far.heaters_on is True
+    assert far.cooler == CoolerCommand(hvac_mode="heat", target=21.0)
+    assert far.ac_boosting is True
+
+
+def test_the_boost_stops_short_of_target_so_the_main_heat_finishes():
+    room = config(has_cooler=True, has_heater=True, allow_ac_heat=True, boost_start=1.0, boost_stop=0.3)
+    boosting = LoopState(heaters_on=True, heaters_changed_at=0.0, cooler_on=True, cooler_changed_at=0.0)
+    still = decide(room, read(20.6), heat(), boosting, now=10_000.0)
+    assert still.cooler.hvac_mode == "heat"
+    done = decide(room, read(20.7), heat(), boosting, now=10_000.0)
+    assert done.cooler.hvac_mode == "off"
+    assert done.heaters_on is True
+
+
+def test_a_floor_room_boosts_with_the_air_conditioner_too():
+    room = config(has_cooler=True, has_heater=False, has_floor=True, allow_ac_heat=True)
+    decision = decide(room, read(19.0), heat(), idle(), now=1000.0)
+    assert decision.floor_on is True
+    assert decision.ac_boosting is True
+
+
+def test_with_nothing_else_the_air_conditioner_is_the_heater():
+    room = config(has_cooler=True, has_heater=False, allow_ac_heat=True)
+    decision = decide(room, read(20.6), heat(), idle(), now=1000.0)
+    assert decision.cooler == CoolerCommand(hvac_mode="heat", target=21.0)
+    assert decision.ac_boosting is False
+
+
+def test_a_floor_room_asks_for_heat_without_any_heater():
+    room = config(has_heater=False, has_floor=True)
+    decision = decide(room, read(18.0), heat(), idle(), now=1000.0)
+    assert decision.floor_on is True
+    assert decision.heaters_on is False
+    assert decision.heat_demand is True
+    assert decision.hvac_action == "heating"
+
+
+def test_a_floor_room_at_target_asks_for_nothing():
+    room = config(has_heater=False, has_floor=True)
+    decision = decide(room, read(21.0), heat(), idle(), now=1000.0)
+    assert decision.floor_on is False
+    assert decision.heat_demand is False
+
+
+def test_keep_warm_holds_the_floor_on_above_target():
+    room = config(has_heater=False, has_floor=True, keep_warm=True, keep_warm_margin=3.0)
+    decision = decide(room, read(22.5), heat(), idle(), now=1000.0)
+    assert decision.floor_on is True
+
+
+def test_keep_warm_closes_the_floor_once_the_room_passes_the_margin():
+    room = config(has_heater=False, has_floor=True, keep_warm=True, keep_warm_margin=3.0)
+    on = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=False, cooler_changed_at=0.0,
+                   floor_on=True, floor_changed_at=0.0)
+    decision = decide(room, read(24.1), heat(), on, now=10_000.0)
+    assert decision.floor_on is False
+
+
+def test_keep_warm_is_off_out_of_season():
+    room = config(has_heater=False, has_floor=True, keep_warm=True, heating_allowed=False)
+    decision = decide(room, read(20.5), heat(), idle(), now=1000.0)
+    assert decision.floor_on is False
+
+
+def test_keep_warm_does_nothing_for_a_room_that_is_off():
+    room = config(has_heater=False, has_floor=True, keep_warm=True)
+    off = Request(hvac_mode="off", target=21.0, target_low=None, target_high=None)
+    assert decide(room, read(20.0), off, idle(), now=1000.0).floor_on is False
+
+
+def test_a_window_open_past_its_delay_pauses_the_radiators():
+    room = config(window_delay=60.0)
+    on = heating_since(0.0)
+    early = decide(room, read(19.0, window_open_since=9_970.0), heat(), on, now=10_000.0)
+    assert early.heaters_on is True
+    assert early.window_paused is False
+    # Back when the delay is up, rather than at the next tick.
+    assert early.retry_after == 30.0
+
+    paused = decide(room, read(19.0, window_open_since=9_900.0), heat(), on, now=10_000.0)
+    assert paused.heaters_on is False
+    assert paused.window_paused is True
+    assert paused.heat_demand is False
+    assert paused.hvac_action == "idle"
+
+
+def test_a_window_pauses_even_inside_the_minimum_run():
+    room = config(window_delay=60.0, heat_min_on=900.0)
+    on = heating_since(9_800.0)
+    paused = decide(room, read(19.0, window_open_since=9_900.0), heat(), on, now=10_000.0)
+    assert paused.heaters_on is False
+
+
+def test_a_window_pauses_the_air_conditioner_heating():
+    room = config(has_cooler=True, has_heater=False, allow_ac_heat=True, window_delay=60.0)
+    on = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=True, cooler_changed_at=9_990.0)
+    paused = decide(room, read(19.0, window_open_since=9_900.0), heat(), on, now=10_000.0)
+    assert paused.cooler == CoolerCommand(hvac_mode="off", target=None)
+
+
+def test_a_window_pauses_cooling_only_when_asked_to():
+    cool = Request(hvac_mode="cool", target=24.0, target_low=None, target_high=None)
+    open_ = read(27.0, window_open_since=0.0)
+    paused = decide(config(has_cooler=True, has_heater=False, window_delay=60.0), open_, cool, idle(), now=10_000.0)
+    assert paused.cooler.hvac_mode == "off"
+    kept = decide(config(has_cooler=True, has_heater=False, window_delay=60.0, window_pause_cooling=False),
+                  open_, cool, idle(), now=10_000.0)
+    assert kept.cooler.hvac_mode == "cool"
+
+
+def test_a_window_leaves_the_floor_to_underfloor_heating():
+    """Underfloor heating gets window_open at once and applies its own, longer delay."""
+    room = config(has_heater=True, has_floor=True, window_delay=60.0)
+    decision = decide(room, read(19.0, window_open_since=0.0), heat(), idle(), now=10_000.0)
+    assert decision.heaters_on is False
+    assert decision.floor_on is True
+    assert decision.window_paused is True
+
+
+def test_frost_protection_wins_over_an_open_window():
+    room = config(has_heater=True, has_floor=True, window_delay=60.0, frost_temperature=5.0)
+    decision = decide(room, read(4.0, window_open_since=0.0), heat(), idle(), now=10_000.0)
+    assert decision.heaters_on is True
+    assert decision.floor_on is True
+    assert decision.frost_active is True
+
+
+def test_a_floor_only_room_is_frost_protected():
+    room = config(has_heater=False, has_floor=True)
+    off = Request(hvac_mode="off", target=21.0, target_low=None, target_high=None)
+    decision = decide(room, read(4.0), off, idle(), now=1000.0)
+    assert decision.floor_on is True
+    assert decision.frost_active is True
+
+
+def test_a_blind_floor_room_is_warmed_through_like_a_radiator_room():
+    room = config(has_heater=False, has_floor=True, warm_on=600.0, warm_off=3000.0)
+    long_off = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=False, cooler_changed_at=0.0)
+    decision = decide(room, read(None), heat(), long_off, now=4000.0)
+    assert decision.floor_on is True
+
+
+def test_a_follower_heats_when_the_room_it_follows_calls():
+    room = config()
+    calling = decide(room, read(None, follow_call=True), heat(), idle(), now=1000.0)
+    assert calling.heaters_on is True
+    assert calling.sensor_lost is False
+    quiet = decide(room, read(None, follow_call=False), heat(), idle(), now=1000.0)
+    assert quiet.heaters_on is False
+    assert quiet.sensor_lost is False
+
+
+def test_a_follower_switched_off_heats_only_for_frost():
+    room = config()
+    off = Request(hvac_mode="off", target=None, target_low=None, target_high=None)
+    assert decide(room, read(None, follow_call=True), off, idle(), now=1000.0).heaters_on is False
+    assert decide(room, read(None, follow_call=True, follow_frost=True), off, idle(), now=1000.0).heaters_on is True
+
+
+def test_a_follower_drives_its_floor_too():
+    room = config(has_heater=False, has_floor=True)
+    assert decide(room, read(None, follow_call=True), heat(), idle(), now=1000.0).floor_on is True
+
+
+def test_the_heat_call_is_what_a_follower_reads():
+    room = config()
+    assert decide(room, read(18.0), heat(), idle(), now=1000.0).heat_call is True
+    assert decide(room, read(22.0), heat(), idle(), now=1000.0).heat_call is False
+    # A window pausing this room does not stop the room that follows it.
+    paused = decide(config(window_delay=0.0), read(18.0, window_open_since=0.0), heat(), idle(), now=1000.0)
+    assert paused.heaters_on is False
+    assert paused.heat_call is True
+
+
+def test_without_the_new_options_nothing_changes():
+    """Defaults: no window, no floor, no follow — the decision is today's."""
+    decision = decide(config(), read(18.0), heat(), idle(), now=1000.0)
+    assert decision.heaters_on is True
+    assert decision.floor_on is False
+    assert decision.window_paused is False

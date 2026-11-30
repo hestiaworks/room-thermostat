@@ -23,6 +23,7 @@ from .const import (
 from .migration import async_migrate
 from . import websocket
 from .boiler_link import BoilerLink
+from .floor_link import FloorLink
 from .house_mode import away_is_over
 from .link_services import async_register_link_services
 from .page import async_register_page, async_setup_page_assets, async_unregister_page
@@ -61,6 +62,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["boiler_link"] = boiler
         await boiler.async_start()
         entry.async_on_unload(boiler.async_stop)
+        floor = FloorLink(hass, store)
+        hass.data[DOMAIN]["floor_link"] = floor
+        await floor.async_start()
+        entry.async_on_unload(floor.async_stop)
         async_register_link_services(hass, entry)
         await async_setup_page_assets(hass)
         async_register_page(hass)

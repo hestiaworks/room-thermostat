@@ -35,7 +35,7 @@ from .const import (
 
 # The keys that are lists in the record and tuples in the record class, because
 # a frozen dataclass that hashes is worth more than the convenience.
-_SEQUENCES = ("heaters", "inverted_heaters", "visible_controls")
+_SEQUENCES = ("heaters", "inverted_heaters", "visible_controls", "extra_sensors", "windows")
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:
@@ -75,6 +75,29 @@ class Room:
     valve_travel: float = DEFAULT_VALVE_TRAVEL
     allow_ac_heat: bool = False
     frost_temperature: float = DEFAULT_FROST_TEMPERATURE
+    # 0.22. Every default is "as before".
+    # More temperature sensors besides temperature_sensor; the room uses the
+    # average of those that reported within stale_minutes.
+    extra_sensors: tuple[str, ...] = ()
+    # 90, not the canvas's 30: many battery sensors report about once an hour.
+    stale_minutes: float = 90.0
+    # Window and door contacts (on = open). Open for window_delay_min: the
+    # radiators and the air conditioner pause (cooling too, if asked).
+    windows: tuple[str, ...] = ()
+    window_delay_min: float = 1.0
+    window_pause_cooling: bool = True
+    # With other heat sources the air conditioner only boosts, between these
+    # two distances below target.
+    boost_start: float = 1.0
+    boost_stop: float = 0.3
+    # Heated by Underfloor heating (its loops are chosen there).
+    floor: bool = False
+    keep_warm: bool = False
+    keep_warm_margin: float = 3.0
+    # A room with no sensor heats whenever this room calls for heat.
+    follow: str | None = None
+    # A towel rail on the heating circuit: shown, never controlled.
+    towel_rail: bool = False
     # {on, every_day, weekdays, weekend} (schedule.py). Left out of the hash: a dict cannot be.
     schedule: dict[str, Any] = field(
         default_factory=lambda: {"on": False, "every_day": True, "weekdays": [], "weekend": []},
@@ -144,14 +167,15 @@ def room_problems(data: dict[str, Any], *, own_entity_ids: set[str]) -> dict[str
     """
     if not str(data.get("name") or "").strip():
         return {"name": "required"}
-    if not data.get("temperature_sensor"):
+    # A room that follows another needs no sensor of its own (checked in room_refusal).
+    if not data.get("temperature_sensor") and not data.get("follow"):
         return {"temperature_sensor": "required"}
     cooler = data.get("cooler")
     if cooler and cooler in own_entity_ids:
         # A room driving one of these would drive itself, and the loop is not
         # visible from the page.
         return {"cooler": "own_entity"}
-    if not cooler and not data.get("heaters"):
+    if not cooler and not data.get("heaters") and data.get("floor") is not True:
         # A room that can neither heat nor cool is a thermometer.
         return {"base": "no_devices"}
     return {}
@@ -167,7 +191,7 @@ PROBLEM_TEXT = {
     ("cooler", "own_entity"):
         "That is one of this integration's own entities. A room set to drive it would drive itself.",
     ("base", "no_devices"):
-        "A room that can neither heat nor cool is a thermometer. Give it an air conditioner, a heater, or both.",
+        "A room that can neither heat nor cool is a thermometer. Give it a floor loop, a radiator valve or an air conditioner.",
 }
 PROBLEM_FIELD = {"base": "heaters"}
 
@@ -207,7 +231,28 @@ _ROOM_NUMBERS = {
     "valve_travel": (0, 3600, "The valve travel time"),
     "parked_setpoint": (5, 35, "The parked setpoint"),
     "frost_temperature": (0, 20, "Frost protection"),
+    "stale_minutes": (5, 1440, "How long a sensor may be silent"),
+    "window_delay_min": (0, 60, "The window pause delay"),
+    "boost_start": (0.1, 5, "Where the boost starts"),
+    "boost_stop": (0, 5, "Where the boost stops"),
+    "keep_warm_margin": (0.5, 10, "The keep-warm safety margin"),
 }
+
+
+def _entity_id(value: Any) -> bool:
+    return (isinstance(value, str) and " " not in value and value.count(".") == 1
+            and not value.startswith(".") and not value.endswith("."))
+
+
+def _entity_list(data: dict[str, Any], field: str, what: str, taken: set[str]) -> str | None:
+    if field not in data or data[field] is None:
+        return None
+    value = data[field]
+    if not isinstance(value, (list, tuple)) or not all(_entity_id(v) for v in value):
+        return f"Choose each {what} from the list."
+    if len(set(value)) != len(value) or set(value) & taken:
+        return f"Each {what} can be added once."
+    return None
 
 
 def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
@@ -225,9 +270,22 @@ def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
         words = schedule_problem(data["schedule"])
         if words:
             return {"schedule": words}
+    start, stop = _number(data.get("boost_start", 1.0)), _number(data.get("boost_stop", 0.3))
+    if start is not None and stop is not None and stop >= start:
+        return {"boost_stop": "The boost must stop closer to target than it starts: set it below where it starts."}
+    first = data.get("temperature_sensor")
+    for field, what, taken in (("extra_sensors", "temperature sensor", {first} if first else set()),
+                               ("windows", "window or door sensor", set())):
+        words = _entity_list(data, field, what, taken)
+        if words:
+            return {field: words}
     for field, words in (
         ("allow_ac_heat", "Heat with the air conditioner"),
         ("offset_correction", "Correct the unit's setpoint"),
+        ("window_pause_cooling", "Also pause cooling"),
+        ("floor", "Heated by Underfloor heating"),
+        ("keep_warm", "Keep the floor warm"),
+        ("towel_rail", "Towel rail"),
     ):
         if field in data and not isinstance(data[field], bool):
             return {field: f"{words} must be on or off."}
@@ -243,10 +301,37 @@ def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
+def _follow_problem(data: dict[str, Any], rooms: dict[str, Room] | None,
+                    room_id: str | None) -> str | None:
+    follow = data.get("follow")
+    if follow is None:
+        return None
+    if data.get("temperature_sensor") or data.get("extra_sensors"):
+        return "A room with its own sensor follows nobody. Remove its sensors first, or choose Don't follow."
+    if not isinstance(follow, str) or follow == room_id:
+        return "Choose another room to follow."
+    if rooms is None:
+        return None
+    leader = rooms.get(follow)
+    if leader is None:
+        return "That room is not here any more. Choose another room to follow."
+    if not leader.temperature_sensor:
+        return f"{leader.name} has no sensor of its own. Choose a room with a sensor to follow."
+    return None
+
+
 def room_refusal(
-    data: dict[str, Any], *, own_entity_ids: set[str]
+    data: dict[str, Any], *, own_entity_ids: set[str],
+    rooms: dict[str, Room] | None = None, room_id: str | None = None,
 ) -> tuple[str, str] | None:
-    """The first thing wrong with a room, as (field, sentence), or None."""
+    """The first thing wrong with a room, as (field, sentence), or None.
+
+    `rooms` (id to room) and `room_id` (this room's, None for a new one) let a
+    room that follows another be checked against the house.
+    """
+    words = _follow_problem(data, rooms, room_id)
+    if words:
+        return "follow", words
     problems = room_problems(data, own_entity_ids=own_entity_ids)
     for field, key in problems.items():
         words = PROBLEM_TEXT.get((field, key), "This cannot be saved.")

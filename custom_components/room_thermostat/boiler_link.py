@@ -13,6 +13,7 @@ import logging
 from datetime import timedelta
 from typing import Literal
 
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry, ConfigEntryChange
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -25,15 +26,21 @@ from .store import RoomStore
 
 _LOGGER = logging.getLogger(__name__)
 BOILER = "ebus_boiler"
+# The linked modules, and the house field each link lives in.
+LINKS = {BOILER: "boiler_link", "underfloor_heating": "ufh_link"}
 RENEW = timedelta(seconds=60)
 
 
 def heat_kind(room: Room) -> Literal["radiator", "floor"]:
-    """Floor if any heater is an underfloor loop relay.
+    """Floor for a room heated by Underfloor heating.
 
-    A stopgap: the Room Thermostat redesign gives each heater an explicit kind.
+    A room still wired with a loop relay as its heater (from before it could
+    say so) keeps asking as a floor, so its boiler request does not change
+    under it until it is moved to Underfloor heating.
     """
-    return "floor" if any("under_floor" in heater for heater in room.heaters) else "radiator"
+    if room.floor or any("under_floor" in heater for heater in room.heaters):
+        return "floor"
+    return "radiator"
 
 
 class BoilerLink:
@@ -51,6 +58,23 @@ class BoilerLink:
     async def async_start(self) -> None:
         self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL_DEMAND, self._changed))
         self._unsubs.append(async_track_time_interval(self.hass, self._renew, RENEW))
+        self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._entry_changed))
+        # A link to a boiler whose config entry has gone is no link: drop it,
+        # so the page offers Link again instead of waiting on nothing.
+        for domain, field in LINKS.items():
+            link = getattr(self.store.house, field)
+            if link and not any(e.entry_id == link.get("entry_id")
+                                for e in self.hass.config_entries.async_entries(domain)):
+                await self.store.async_update_house({field: None})
+
+    @callback
+    def _entry_changed(self, change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        if change is not ConfigEntryChange.REMOVED or entry.domain not in LINKS:
+            return
+        field = LINKS[entry.domain]
+        link = getattr(self.store.house, field)
+        if link and link.get("entry_id") == entry.entry_id:
+            self.hass.async_create_task(self.store.async_update_house({field: None}))
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -63,7 +87,10 @@ class BoilerLink:
     def _reason(self, room: Room) -> str:
         entity_id = er.async_get(self.hass).async_get_entity_id("climate", DOMAIN, room.id)
         state = self.hass.states.get(entity_id) if entity_id else None
-        now, target = (state.attributes.get("current_temperature"), state.attributes.get("temperature")) if state else (None, None)
+        # The target the room is actually held to: Away lowers it.
+        attrs = state.attributes if state else {}
+        now = attrs.get("current_temperature")
+        target = attrs.get("effective_target", attrs.get("temperature"))
         if isinstance(now, (int, float)) and isinstance(target, (int, float)) and target > now:
             return f"{target - now:.1f} °C below target"
         return "wants heat"
@@ -75,6 +102,9 @@ class BoilerLink:
             if not self._warned:
                 self._warned = True
                 _LOGGER.warning("Room Thermostat could not ask the boiler for heat: %s", err)
+            return
+        # Heard again: the next failure is news and is logged.
+        self._warned = False
 
     async def _request(self, room: Room) -> None:
         kind = heat_kind(room)

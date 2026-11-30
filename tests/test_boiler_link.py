@@ -149,3 +149,50 @@ async def test_unlink_underfloor_leaves_the_boiler(hass):
     await hass.services.async_call(DOMAIN, "unlink", {"domain": "underfloor_heating"}, blocking=True, return_response=True)
     h = hass.data[DOMAIN]["store"].house
     assert h.ufh_link is None and h.boiler_link is not None
+
+
+def test_heat_kind_is_floor_for_a_room_heated_by_underfloor_heating():
+    assert heat_kind(Room(id="c", floor=True)) == "floor"
+
+
+async def test_after_a_failure_the_next_one_is_logged_again(hass, caplog):
+    _, room = await house(hass)
+    await link(hass)
+    with caplog.at_level(logging.WARNING):
+        async_dispatcher_send(hass, SIGNAL_DEMAND, room.id, True)
+        await hass.async_block_till_done()
+        calls = fake_boiler(hass)
+        async_dispatcher_send(hass, SIGNAL_DEMAND, room.id, True)
+        await hass.async_block_till_done()
+        assert calls
+        hass.services.async_remove("ebus_boiler", "request_heat")
+        async_dispatcher_send(hass, SIGNAL_DEMAND, room.id, True)
+        await hass.async_block_till_done()
+    assert caplog.text.count("could not ask the boiler for heat") == 2
+
+
+async def test_the_link_goes_when_the_boilers_entry_is_removed(hass):
+    boiler = MockConfigEntry(domain="ebus_boiler", title="Boiler")
+    boiler.add_to_hass(hass)
+    await house(hass)
+    await hass.services.async_call(DOMAIN, "link", {"domain": "ebus_boiler", "entry_id": boiler.entry_id,
+                                                    "version": "0.1.11"}, blocking=True, return_response=True)
+    assert hass.data[DOMAIN]["store"].house.boiler_link is not None
+    await hass.config_entries.async_remove(boiler.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DOMAIN]["store"].house.boiler_link is None
+
+
+async def test_a_link_to_a_boiler_that_is_not_installed_is_dropped_at_start(hass, hass_storage):
+    from custom_components.room_thermostat.const import STORE_KEY, STORE_VERSION
+
+    hass_storage[STORE_KEY] = {"version": STORE_VERSION, "minor_version": 1, "key": STORE_KEY, "data": {
+        "rooms": [], "house": {"boiler_link": {"entry_id": "gone", "version": "0.1.11"},
+                               "ufh_link": {"entry_id": "also-gone", "version": "0.4.0"}}}}
+    entry = MockConfigEntry(domain=DOMAIN, title="Room Thermostat", data={CONF_ENTRY_TYPE: ENTRY_HUB})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    house_ = hass.data[DOMAIN]["store"].house
+    assert house_.boiler_link is None
+    assert house_.ufh_link is None

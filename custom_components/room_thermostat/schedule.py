@@ -9,7 +9,7 @@ from the day before until the first one of the day. Pure: no Home Assistant.
 from __future__ import annotations
 
 import math
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
 EMPTY: dict[str, Any] = {"on": False, "every_day": True, "weekdays": [], "weekend": []}
@@ -32,8 +32,30 @@ def _list(schedule: dict[str, Any], day: datetime) -> list[tuple[time, float]]:
     return sorted((t, v) for t, v in out if t is not None)
 
 
+def _exists(wall: datetime) -> bool:
+    """Whether a wall-clock time happens at all (not inside a skipped hour)."""
+    back = wall.astimezone(timezone.utc).astimezone(wall.tzinfo)
+    return back.replace(tzinfo=None) == wall.replace(tzinfo=None)
+
+
 def _at(day: datetime, t: time) -> datetime:
-    return day.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+    """The period's start on that day, by the wall clock.
+
+    In a repeated hour it is the first pass (fold 0), so it starts once; in a
+    skipped hour it is the first minute that exists after it.
+    """
+    wall = day.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0, fold=0)
+    for _ in range(24 * 60):
+        if _exists(wall):
+            return wall
+        wall += timedelta(minutes=1)
+    return wall
+
+
+def _ts(moment: datetime) -> float:
+    """Absolute time: datetimes sharing a zone compare by the wall clock and
+    ignore fold, which is wrong inside a repeated hour."""
+    return moment.timestamp()
 
 
 def current(schedule: dict[str, Any] | None, now: datetime) -> tuple[float, datetime] | None:
@@ -42,7 +64,7 @@ def current(schedule: dict[str, Any] | None, now: datetime) -> tuple[float, date
         return None
     for back in range(8):
         day = now - timedelta(days=back)
-        started = [(t, v) for t, v in _list(schedule, day) if back or _at(day, t) <= now]
+        started = [(t, v) for t, v in _list(schedule, day) if back or _ts(_at(day, t)) <= _ts(now)]
         if started:
             t, v = started[-1]
             return v, _at(day, t)
@@ -55,7 +77,7 @@ def next_change(schedule: dict[str, Any] | None, now: datetime) -> tuple[datetim
     for ahead in range(8):
         day = now + timedelta(days=ahead)
         for t, v in _list(schedule, day):
-            if _at(day, t) > now:
+            if _ts(_at(day, t)) > _ts(now):
                 return _at(day, t), v
     return None
 

@@ -180,3 +180,60 @@ async def test_entities_not_set_up_yet_after_a_restart_are_not_a_problem_at_once
 def test_a_valve_that_cannot_say_its_position_is_not_a_problem():
     ok = Reading("21.0", NOW, NOW)
     assert room_problems(ok, [Device("valve.v", "Valve", "heater", "unknown", NOW - H)], [], NOW) == []
+
+
+# --- 0.22: several sensors, a sensor-less room that follows, windows ---------
+
+from custom_components.room_thermostat.problems import WindowState  # noqa: E402
+
+
+def test_one_silent_sensor_of_two_is_a_warning_and_it_is_left_out():
+    a = Reading("21.0", NOW - H, NOW - 5 * M, entity_id="sensor.a")
+    b = Reading("21.4", NOW - 3 * H, NOW - 42 * M, entity_id="sensor.b")
+    [p] = room_problems([a, b], [], [], NOW, stale=30 * M)
+    assert (p.key, p.severity) == ("sensor_silent:sensor.b", "warning")
+    assert p.title == "Sensor 2 silent for 42 min"
+    assert p.detail.startswith("Left out of the average until it reports again. The room runs on sensor.a.")
+    assert p.since == NOW - 42 * M
+
+
+def test_every_sensor_silent_is_critical_and_says_there_is_no_reading():
+    a = Reading("21.0", NOW - 3 * H, NOW - 50 * M, entity_id="sensor.a")
+    b = Reading("unavailable", NOW - 42 * M, NOW - 42 * M, entity_id="sensor.b")
+    [p] = room_problems([a, b], [], [], NOW, stale=30 * M)
+    assert (p.key, p.severity) == ("sensor_silent", "critical")
+    assert p.title == "No temperature reading for 42 min"
+    assert "10 min in every hour" in p.detail
+
+
+def test_a_single_silent_sensor_now_counts_as_no_reading():
+    """Silent past its limit it is left out, and with nothing left the room warms through."""
+    old = Reading("21.0", NOW - 3 * H, NOW - 102 * M)
+    [p] = room_problems(old, [], [], NOW)
+    assert p.title == "Temperature sensor silent for 1 h 42 min"
+    assert "10 min in every hour" in p.detail
+    # The silent limit is the room's own.
+    assert room_problems(Reading("21.0", NOW - 3 * H, NOW - 40 * M), [], [], NOW, stale=30 * M)[0].severity == "critical"
+
+
+def test_a_room_that_follows_another_has_no_sensor_problem():
+    assert room_problems([], [], [], NOW, follows=True) == []
+    assert room_problems([], [], [], NOW)[0].key == "sensor_silent"
+
+
+def test_a_window_open_past_its_delay_is_noted():
+    windows = [WindowState("binary_sensor.kitchen_window", "on", NOW - 6 * M),
+               WindowState("binary_sensor.terrace_door", "off", NOW - H)]
+    ok = Reading("21.0", NOW, NOW)
+    [p] = room_problems(ok, [], [], NOW, windows=windows, window_delay=60.0, paused="heating", frost=5.0)
+    assert (p.key, p.severity, p.since) == ("window", "info", NOW - 6 * M)
+    assert p.title == "Window open 6 min · heating paused"
+    assert p.detail == "Resumes when it closes. Frost protection still applies below 5 °C."
+
+
+def test_a_door_opened_for_a_moment_is_not_a_problem():
+    walk = [WindowState("binary_sensor.entry_door", "on", NOW - 20)]
+    assert room_problems(Reading("21.0", NOW, NOW), [], [], NOW, windows=walk, window_delay=60.0) == []
+    door = [WindowState("binary_sensor.entry_door", "on", NOW - 3 * M)]
+    [p] = room_problems(Reading("21.0", NOW, NOW), [], [], NOW, windows=door, window_delay=60.0, paused=None)
+    assert p.title == "Door open 3 min"

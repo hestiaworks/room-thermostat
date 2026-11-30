@@ -1,8 +1,11 @@
 /**
  * A house to draw, with no Home Assistant behind it, for tools/preview/preview.mjs.
  *
- * Five rooms — a floor room on four loops, a radiator room with AC boost, a
- * room cooling, and two rooms sharing one floor loop — with the boiler and
+ * Seven rooms — a floor room on four loops (two sensors, AC boost ready), a
+ * radiator room with the AC boosting and one of its two sensors silent, a
+ * room cooling with a window open (paused), two rooms sharing one floor loop
+ * and a sensorless store room following one of them, and a floor room kept
+ * warm with a towel rail and a window just opened — with the boiler and
  * underfloor heating both linked and pushing, one critical and one info
  * problem, and enough history for both charts, because a chart with no data
  * looks fine and a chart with real data is where the layout falls over.
@@ -26,6 +29,20 @@ const SCHEDULES = {
   office: { on: false, every_day: true, weekdays: [], weekend: [] },
   hall: { on: true, every_day: false, weekdays: [P("06:30", 19), P("22:30", 18)], weekend: [P("08:00", 19), P("23:00", 18)] },
   utility: { on: false, every_day: true, weekdays: [], weekend: [] },
+  bathroom: { on: false, every_day: true, weekdays: [], weekend: [] },
+  storage: { on: false, every_day: true, weekdays: [], weekend: [] },
+};
+/** 0.22's room options, at their defaults; a room below overrides what it uses. */
+const OPTIONS = {
+  extra_sensors: [], stale_minutes: 90, windows: [], window_delay_min: 1, window_pause_cooling: true,
+  boost_start: 1, boost_stop: 0.3, floor: false, keep_warm: false, keep_warm_margin: 3, follow: null, towel_rail: false,
+};
+const BASE = {
+  humidity_sensor: null, cooler: null, heaters: [], inverted_heaters: [], visible_controls: [],
+  cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
+  cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5, cool_min_on: 900, cool_min_off: 900,
+  heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.5, heat_min_on: 300, heat_min_off: 300,
+  valve_travel: 180, allow_ac_heat: false, frost_temperature: 5, ...OPTIONS,
 };
 
 const ROOMS = [
@@ -33,9 +50,10 @@ const ROOMS = [
     id: "living-room", name: "Living Room",
     temperature_sensor: "sensor.living_room_temp",
     humidity_sensor: "sensor.living_room_humidity",
-    cooler: "climate.living_room_ac", inverted_heaters: [],
-    heaters: ["switch.under_floor_heating_relay_1", "switch.under_floor_heating_relay_2",
-      "switch.under_floor_heating_relay_3", "switch.under_floor_heating_relay_4"],
+    cooler: "climate.living_room_ac", inverted_heaters: [], heaters: [],
+    // Heated by Underfloor heating's loops 1–4; two sensors, two contacts (shut).
+    ...OPTIONS, floor: true, extra_sensors: ["sensor.living_room_temp_2"],
+    windows: ["binary_sensor.kitchen_window", "binary_sensor.terrace_door"],
     visible_controls: ["fan_mode", "swing_mode", "swing_horizontal_mode", "preset_mode"],
     cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
@@ -48,6 +66,8 @@ const ROOMS = [
     id: "bedroom", name: "Bedroom",
     temperature_sensor: "sensor.bedroom_temp", humidity_sensor: "sensor.bedroom_humidity",
     cooler: "climate.bedroom_ac", heaters: ["valve.bedroom"], inverted_heaters: [],
+    // Radiator and AC boost; the second sensor has gone silent.
+    ...OPTIONS, extra_sensors: ["sensor.bedroom_temp_2"], windows: ["binary_sensor.bedroom_window"],
     visible_controls: ["fan_mode", "swing_mode"],
     cooling_strategy: "passthrough", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
@@ -60,6 +80,8 @@ const ROOMS = [
     id: "office", name: "Office Thermostat",
     temperature_sensor: "sensor.office_temp", humidity_sensor: null,
     cooler: "climate.office_ac", heaters: ["valve.office"], inverted_heaters: [],
+    // Cooling with its window open: paused.
+    ...OPTIONS, windows: ["binary_sensor.office_window"],
     visible_controls: ["fan_mode", "swing_mode", "preset_mode"],
     cooling_strategy: "passthrough", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
@@ -68,14 +90,14 @@ const ROOMS = [
     heat_min_on: 300, heat_min_off: 300,
     valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
   },
+  // Loop 5 is shared: Hall and Utility Room by their sensors, Storage (no sensor) follows Hall.
   ...[["hall", "Hall", "sensor.hall_temp", "sensor.hall_humidity"], ["utility", "Utility Room", "sensor.utility_temp", null]].map(([id, name, temp, hum]) => ({
-    id, name, temperature_sensor: temp, humidity_sensor: hum, cooler: null,
-    heaters: ["switch.under_floor_heating_relay_5"], inverted_heaters: [], visible_controls: [],
-    cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
-    cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5, cool_min_on: 900, cool_min_off: 900,
-    heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.5, heat_min_on: 300, heat_min_off: 300,
-    valve_travel: 180, allow_ac_heat: false, frost_temperature: 7,
+    ...BASE, id, name, temperature_sensor: temp, humidity_sensor: hum, floor: true, frost_temperature: 7,
   })),
+  { ...BASE, id: "storage", name: "Storage", temperature_sensor: null, floor: true, follow: "hall" },
+  // Loop 6, kept warm all season, a towel rail, and a window opened 4 min ago.
+  { ...BASE, id: "bathroom", name: "Bathroom", temperature_sensor: "sensor.bathroom_temp", humidity_sensor: "sensor.bathroom_humidity",
+    floor: true, keep_warm: true, towel_rail: true, windows: ["binary_sensor.bathroom_window"] },
 ];
 
 for (const room of ROOMS) room.schedule = JSON.parse(JSON.stringify(SCHEDULES[room.id]));
@@ -101,8 +123,17 @@ const climate = (entityId, name, roomId, extra) => [entityId, {
     heating_season: extra.heatingSeason, cooling_season: true,
     heat_demand: extra.action === "heating", house_mode: "schedule", effective_target: extra.target,
     min_temp: 16, max_temp: 30,
+    // 0.22
+    sensor_count: (extra.sensors || []).length, sensors: extra.sensors || [],
+    window_open: extra.windowSince != null, window_since: extra.windowSince ?? null,
+    window_paused: extra.windowSince != null && Date.now() / 1000 - extra.windowSince >= 60,
+    ac_boosting: Boolean(extra.boosting), floor: Boolean(extra.floor), floor_demand: Boolean(extra.floor && extra.action === "heating"),
+    keep_warm: Boolean(extra.keepWarm), follow: extra.follow ?? null, heat_call: extra.action === "heating",
   },
 }];
+const nowS = () => Date.now() / 1000;
+/** A sensor as the climate reports it: value, whether it counts, when it last reported. */
+const live = (id, value, minsAgo = 3, stale = 90) => ({ entity_id: id, value, live: minsAgo < stale, last_reported: nowS() - minsAgo * 60 });
 
 /** A room's problem sensor, as the backend writes it: titles without the room's name. */
 const problemSensor = (roomId, problems) => [`binary_sensor.${roomId.replace("-", "_")}_problem`, {
@@ -126,45 +157,83 @@ const SOURCES = [
   ["valve.office", "Office Radiator", {}, "closed"],
   ["sensor.hall_humidity", "Hall Humidity", { device_class: "humidity" }, "74"],
   ["sensor.utility_temp", "Utility Room Temp", { device_class: "temperature" }, "20.6"],
-  ...[1, 2, 3, 4, 5].map((n) => [`switch.under_floor_heating_relay_${n}`, `Floor relay ${n}`, {}, "on"]),
+  ["sensor.living_room_temp_2", "Living Room Temp (sofa)", { device_class: "temperature" }, "21.6"],
+  ["sensor.bedroom_temp_2", "Bedroom Temp (window side)", { device_class: "temperature" }, "19.5"],
+  ["sensor.bathroom_temp", "Bathroom Temp", { device_class: "temperature" }, "24.1"],
+  ["sensor.bathroom_humidity", "Bathroom Humidity", { device_class: "humidity" }, "63"],
+  ["binary_sensor.kitchen_window", "Kitchen Window", { device_class: "window" }, "off"],
+  ["binary_sensor.terrace_door", "Terrace Door", { device_class: "door" }, "off"],
+  ["binary_sensor.bedroom_window", "Bedroom Window", { device_class: "window" }, "off"],
+  ["binary_sensor.office_window", "Office Window", { device_class: "window" }, "on"],
+  ["binary_sensor.bathroom_window", "Bathroom Window", { device_class: "window" }, "on"],
+  ...[1, 2, 3, 4, 5, 6].map((n) => [`switch.under_floor_heating_relay_${n}`, `Floor relay ${n}`, {}, "on"]),
   ["switch.hall_floor", "Hall Floor Loop", {}, "off"],
   ["weather.forecast_home", "Forecast Home", { temperature: 19.4, temperature_unit: "°C" }, "cloudy"],
 ];
 
+/** Minutes since a contact opened. */
+const OPENED = { "binary_sensor.office_window": 6, "binary_sensor.bathroom_window": 4 };
 const STATES = Object.fromEntries([
   ...SOURCES.map(([entityId, name, attributes, state]) => [entityId, {
-    entity_id: entityId, state, last_changed: ago(entityId.startsWith("switch.") ? 190 : entityId.startsWith("valve.") ? 40 : 3),
+    entity_id: entityId, state, last_changed: ago(OPENED[entityId] ?? (entityId.startsWith("switch.") ? 190 : entityId.startsWith("valve.") ? 40 : 3)),
+    // The bedroom's second sensor last reported 42 min ago.
+    last_updated: ago(entityId === "sensor.bedroom_temp_2" ? 42 : OPENED[entityId] ?? 3),
     attributes: { friendly_name: name, ...attributes },
   }]),
   climate("climate.living_room_thermostat", "Living Room", "living-room", {
-    mode: "heat", temperature: 21.4, humidity: 48, target: 22,
-    action: "heating", heatingSeason: true,
+    mode: "heat", temperature: 21.5, humidity: 48, target: 22,
+    action: "heating", heatingSeason: true, floor: true,
+    sensors: [live("sensor.living_room_temp", 21.4), live("sensor.living_room_temp_2", 21.6, 8)],
   }),
   climate("climate.hall_thermostat", "Hall", "hall", {
-    mode: "heat", temperature: 18.2, humidity: 74, target: 19, action: "heating", heatingSeason: true,
+    mode: "heat", temperature: 18.2, humidity: 74, target: 19, action: "heating", heatingSeason: true, floor: true,
+    sensors: [live("sensor.hall_temp", 18.2)],
   }),
   climate("climate.utility_thermostat", "Utility Room", "utility", {
-    mode: "heat", temperature: 20.6, humidity: undefined, target: 20, action: "idle", heatingSeason: true,
+    mode: "heat", temperature: 20.6, humidity: undefined, target: 20, action: "idle", heatingSeason: true, floor: true,
+    sensors: [live("sensor.utility_temp", 20.6)],
+  }),
+  climate("climate.storage_thermostat", "Storage", "storage", {
+    mode: "heat", temperature: undefined, humidity: undefined, target: 21, action: "heating", heatingSeason: true,
+    floor: true, follow: "hall", modes: ["off", "heat"],
+  }),
+  climate("climate.bathroom_thermostat", "Bathroom", "bathroom", {
+    mode: "heat", temperature: 24.1, humidity: 63, target: 23, action: "heating", heatingSeason: true,
+    floor: true, keepWarm: true, windowSince: nowS() - 4 * 60, modes: ["off", "heat"],
+    sensors: [live("sensor.bathroom_temp", 24.1)],
   }),
   problemSensor("office", [{
     key: "sensor_silent", severity: "critical", title: "Temperature sensor silent for 1 h 42 min",
-    detail: "No reading from the room's sensor. Its valves hold their last safe state until it reports.",
+    detail: "No reading, so the room cannot tell how warm it is. Until a sensor reports, its heating runs 10 min in every hour so nothing can freeze. Check the sensor's battery or connection.",
     since: Math.floor(Date.now() / 1000) - 102 * 60, when: null,
+  }, {
+    key: "window", severity: "info", title: "Window open 6 min · cooling paused",
+    detail: "Resumes when it closes. Frost protection still applies below 5 °C.", since: Math.floor(Date.now() / 1000) - 6 * 60, when: null,
   }]),
   problemSensor("hall", [{
     key: "humidity_high", severity: "info", title: "Humidity above 70 % for 3 h 20 min",
     detail: "Moisture can condense on cold walls and windows. Air the room or run an extractor.",
     since: null, when: "yesterday 21:00–00:20",
   }]),
-  problemSensor("bedroom", []),
+  problemSensor("bedroom", [{
+    key: "sensor_silent:sensor.bedroom_temp_2", severity: "warning", title: "Sensor 2 silent for 42 min",
+    detail: "Left out of the average until it reports again. The room runs on sensor.bedroom_temp. Check the sensor's battery.",
+    since: Math.floor(Date.now() / 1000) - 42 * 60, when: null,
+  }]),
+  problemSensor("bathroom", [{
+    key: "window", severity: "info", title: "Window open 4 min",
+    detail: "Resumes when it closes. Frost protection still applies below 5 °C.", since: Math.floor(Date.now() / 1000) - 4 * 60, when: null,
+  }]),
+  problemSensor("storage", []),
   climate("climate.bedroom_thermostat", "Bedroom", "bedroom", {
     mode: "heat", temperature: 19.8, humidity: 52, target: 21,
-    action: "heating", heatingSeason: true,
+    action: "heating", heatingSeason: true, boosting: true,
+    sensors: [live("sensor.bedroom_temp", 19.8), live("sensor.bedroom_temp_2", 19.5, 42, 30)],
   }),
   climate("climate.office_thermostat", "Office Thermostat", "office", {
-    mode: "cool", temperature: 22.1, humidity: undefined, target: 24,
-    action: "cooling", heatingSeason: true,
-    modes: ["off", "cool", "dry", "fan_only"],
+    mode: "cool", temperature: null, humidity: undefined, target: 24,
+    action: "idle", heatingSeason: true, windowSince: nowS() - 6 * 60,
+    modes: ["off", "cool", "dry", "fan_only"], sensors: [live("sensor.office_temp", 22.1, 102)],
   }),
   ["binary_sensor.room_thermostat_heating_season", {
     entity_id: "binary_sensor.room_thermostat_heating_season",
@@ -357,6 +426,7 @@ const FEEDS = {
       { source: "room_thermostat.living-room_floor", kind: "floor", label: "Living Room floor", reason: "0.6 °C below target", flow: 42, winner: true },
       { source: "room_thermostat.hall_floor", kind: "floor", label: "Hall floor", reason: "0.8 °C below target", flow: 42, winner: true },
       { source: "room_thermostat.bedroom", kind: "radiator", label: "Bedroom", reason: "1.2 °C below target", flow: 40, winner: false },
+      { source: "room_thermostat.bathroom_floor", kind: "floor", label: "Bathroom floor", reason: "wants heat", flow: 42, winner: true },
     ],
   }),
   "underfloor_heating/subscribe": () => {
@@ -372,10 +442,11 @@ const FEEDS = {
         loop(2, "Sofa", [room("living-room", null)]),
         loop(3, "Island", [room("living-room", null)]),
         loop(4, "Cooker", [room("living-room", null)]),
-        loop(5, "Loop 5", [room("hall", "opens"), room("utility", "closes"), { id: "storage", name: "Storage", temperature: null, target: null, role: null }]),
+        loop(5, "Loop 5", [room("hall", "opens"), room("utility", "closes"), { ...room("storage", null), temperature: null, target: null }]),
+        loop(6, "Bathroom", [room("bathroom", null)]),
       ],
       shared: { 5: { opener: "hall", closer: "utility", margin: 1.5, why: "Hall is below target" } },
-      settings: { actuator_s: 180 },
+      settings: { actuator_s: 180, window_pause: true, window_delay_s: 900 },
     };
   },
 };

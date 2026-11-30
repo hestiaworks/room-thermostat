@@ -97,3 +97,103 @@ def test_a_source_written_as_null_falls_back_to_none_of_them():
     assert room.inverted_heaters == ()
     assert room.visible_controls == CONTROLS
     assert room.to_dict()["heaters"] == []
+
+
+# --- 0.22 -------------------------------------------------------------------
+
+from custom_components.room_thermostat.model import room_refusal  # noqa: E402
+
+BASE = {"name": "Bedroom", "temperature_sensor": "sensor.bedroom", "heaters": ["switch.radiator"]}
+
+
+def refuse(data: dict, **kw):
+    return room_refusal({**BASE, **data}, own_entity_ids=set(), **kw)
+
+
+def test_the_new_options_default_to_todays_behaviour():
+    room = Room.from_dict({"id": "abc", "name": "Bedroom", "temperature_sensor": "sensor.bedroom"})
+    assert room.extra_sensors == ()
+    assert room.stale_minutes == 90.0
+    assert room.windows == ()
+    assert room.window_delay_min == 1.0
+    assert room.window_pause_cooling is True
+    assert room.boost_start == 1.0
+    assert room.boost_stop == 0.3
+    assert room.floor is False
+    assert room.keep_warm is False
+    assert room.keep_warm_margin == 3.0
+    assert room.follow is None
+    assert room.towel_rail is False
+
+
+def test_the_new_lists_survive_a_round_trip():
+    data = {"id": "abc", "name": "Bedroom", "temperature_sensor": "sensor.a",
+            "extra_sensors": ["sensor.b"], "windows": ["binary_sensor.window"]}
+    room = Room.from_dict(data)
+    assert room.extra_sensors == ("sensor.b",)
+    assert room.to_dict()["windows"] == ["binary_sensor.window"]
+    assert Room.from_dict(room.to_dict()) == room
+
+
+def test_a_floor_room_counts_as_heatable():
+    assert room_problems({"name": "Bathroom", "temperature_sensor": "sensor.bath", "floor": True},
+                         own_entity_ids=set()) == {}
+
+
+def test_a_towel_rail_alone_does_not_make_a_room_heatable():
+    """It is never controlled."""
+    assert room_problems({"name": "Bathroom", "temperature_sensor": "sensor.bath", "towel_rail": True},
+                         own_entity_ids=set()) == {"base": "no_devices"}
+
+
+def test_a_room_that_follows_another_needs_no_sensor():
+    rooms = {"lead": Room(id="lead", name="Living", temperature_sensor="sensor.living")}
+    assert refuse({"temperature_sensor": None, "follow": "lead"}, rooms=rooms, room_id="hall") is None
+
+
+def test_a_room_cannot_follow_itself_or_a_room_that_does_not_exist():
+    rooms = {"hall": Room(id="hall", name="Hall"),
+             "lead": Room(id="lead", name="Living", temperature_sensor="sensor.living")}
+    assert refuse({"temperature_sensor": None, "follow": "hall"}, rooms=rooms, room_id="hall")[0] == "follow"
+    assert refuse({"temperature_sensor": None, "follow": "gone"}, rooms=rooms, room_id="hall")[0] == "follow"
+
+
+def test_a_room_cannot_follow_a_room_with_no_sensor():
+    rooms = {"other": Room(id="other", name="Store", follow="lead")}
+    assert refuse({"temperature_sensor": None, "follow": "other"}, rooms=rooms, room_id="hall")[0] == "follow"
+
+
+def test_a_room_with_a_sensor_does_not_follow():
+    rooms = {"lead": Room(id="lead", name="Living", temperature_sensor="sensor.living")}
+    field, words = refuse({"follow": "lead"}, rooms=rooms, room_id="hall")
+    assert field == "follow"
+    assert words.endswith(".")
+
+
+def test_the_new_numbers_are_checked():
+    assert refuse({"stale_minutes": 2})[0] == "stale_minutes"
+    assert refuse({"window_delay_min": -1})[0] == "window_delay_min"
+    assert refuse({"boost_start": 9})[0] == "boost_start"
+    assert refuse({"keep_warm_margin": 0})[0] == "keep_warm_margin"
+    assert refuse({"stale_minutes": 60, "window_delay_min": 2, "boost_start": 1.5,
+                   "boost_stop": 0.5, "keep_warm_margin": 2}) is None
+
+
+def test_the_boost_stops_before_it_starts():
+    field, words = refuse({"boost_start": 0.5, "boost_stop": 0.5})
+    assert field == "boost_stop"
+    assert "below" in words
+
+
+def test_the_new_switches_must_be_on_or_off():
+    for key in ("window_pause_cooling", "floor", "keep_warm", "towel_rail"):
+        assert refuse({key: "yes"})[0] == key
+
+
+def test_sensors_and_windows_are_entity_lists_without_repeats():
+    assert refuse({"extra_sensors": "sensor.b"})[0] == "extra_sensors"
+    assert refuse({"extra_sensors": ["sensor.bedroom"]})[0] == "extra_sensors"
+    assert refuse({"extra_sensors": ["sensor.b", "sensor.b"]})[0] == "extra_sensors"
+    assert refuse({"windows": ["not an entity"]})[0] == "windows"
+    assert refuse({"windows": ["binary_sensor.a", "binary_sensor.a"]})[0] == "windows"
+    assert refuse({"extra_sensors": ["sensor.b"], "windows": ["binary_sensor.a"]}) is None

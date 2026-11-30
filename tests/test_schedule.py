@@ -197,3 +197,59 @@ def test_every_day_is_read_the_same_way_it_is_checked():
     sched = {"on": True, "weekdays": [{"from": "06:30", "temp": 21.0}], "weekend": []}
     assert current(sched, at(29, 12)) == (21.0, at(29, 6, 30))  # Sunday, no every_day key
     assert schedule_problem({**sched, "on": "false"}) == "The schedule could not be read."
+
+
+# --- 0.22: daylight saving, and a hold "until the next change" follows the schedule ---
+
+from zoneinfo import ZoneInfo  # noqa: E402
+
+KYIV = ZoneInfo("Europe/Kyiv")
+NIGHT = {"on": True, "every_day": True, "weekend": [],
+         "weekdays": [{"from": "03:30", "temp": 18.0}, {"from": "07:00", "temp": 21.0}]}
+
+
+def test_a_period_inside_a_skipped_hour_starts_at_the_first_valid_minute():
+    # 28 Mar 2027: Kyiv goes from 03:00 straight to 04:00.
+    before = datetime(2027, 3, 28, 2, 50, tzinfo=KYIV)
+    when, temp = next_change(NIGHT, before)
+    assert (when.hour, when.minute, temp) == (4, 0, 18.0)
+    assert when.utcoffset() == timedelta(hours=3)
+    assert current(NIGHT, datetime(2027, 3, 28, 4, 10, tzinfo=KYIV)) == (18.0, when)
+    assert current(NIGHT, before)[0] == 21.0
+
+
+def test_a_period_inside_a_repeated_hour_starts_once():
+    # 25 Oct 2026: Kyiv's 03:00–03:59 happens twice.
+    first = datetime(2026, 10, 25, 3, 40, tzinfo=KYIV)
+    temp, start = current(NIGHT, first)
+    assert (temp, start.hour, start.minute, start.utcoffset()) == (18.0, 3, 30, timedelta(hours=3))
+    # The second 03:10 is after the first 03:30: still that period, and it is not coming up again.
+    again = datetime(2026, 10, 25, 3, 10, tzinfo=KYIV, fold=1)
+    assert current(NIGHT, again) == (18.0, start)
+    when, nxt = next_change(NIGHT, again)
+    assert (when.hour, nxt) == (7, 21.0)
+
+
+async def test_a_hold_until_the_next_change_follows_an_edited_schedule(hass, freezer):
+    await _room(hass, freezer)
+    await hass.services.async_call("climate", "set_temperature",
+                                   {"entity_id": "climate.bedroom", "temperature": 22.5}, blocking=True)
+    assert attrs(hass)["hold"]["until"] == "2026-11-30T22:30:00+02:00"
+    store = hass.data[DOMAIN]["store"]
+    await store.async_update_room(store.rooms[0].id, {"schedule": {**EVERY, "weekdays": [
+        {"from": "06:30", "temp": 21.0}, {"from": "21:00", "temp": 19.0}]}})
+    await hass.async_block_till_done()
+    assert attrs(hass)["hold"] == {"target": 22.5, "until": "2026-11-30T21:00:00+02:00"}
+    assert attrs(hass)["temperature"] == 22.5
+
+
+async def test_a_timed_hold_keeps_its_end_when_the_schedule_is_edited(hass, freezer):
+    await _room(hass, freezer)
+    await hass.services.async_call(DOMAIN, "hold", {"entity_id": "climate.bedroom", "temperature": 22.0,
+                                                    "minutes": 120}, blocking=True)
+    until = attrs(hass)["hold"]["until"]
+    store = hass.data[DOMAIN]["store"]
+    await store.async_update_room(store.rooms[0].id, {"schedule": {**EVERY, "weekdays": [
+        {"from": "06:30", "temp": 21.0}, {"from": "21:00", "temp": 19.0}]}})
+    await hass.async_block_till_done()
+    assert attrs(hass)["hold"]["until"] == until

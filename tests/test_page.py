@@ -219,12 +219,66 @@ def test_every_room_setting_in_the_record_has_a_field(source: str):
         "heat_cold_tolerance", "heat_hot_tolerance", "heat_min_on", "heat_min_off",
         "valve_travel", "parked_setpoint", "cool_cold_tolerance", "cool_hot_tolerance",
         "cool_min_on", "cool_min_off", "offset_correction", "frost_temperature",
+        # 0.22
+        "extra_sensors", "stale_minutes", "windows", "window_delay_min", "window_pause_cooling",
+        "boost_start", "boost_stop", "d.floor", "keep_warm", "keep_warm_margin", '"follow"', "towel_rail",
     ):
         assert field in settings, field
 
 
-def test_heating_with_the_ac_keeps_its_either_or_wording(source: str):
-    assert "one or the other, never both" in source
+def test_heating_with_the_ac_says_boost_or_heater_as_the_canvas_does(source: str):
+    assert "The floor or radiators stay the main heat. The air conditioner only boosts when the room is clearly below target." in source
+    assert "This room has nothing else to heat it, so the air conditioner is its heater." in source
+    assert "one or the other, never both" not in source
+
+
+def test_the_settings_sections_are_the_canvases(source: str):
+    settings = between(source, "  roomSettings() {", "  // ---- House · Season")
+    for words in ("Sensors <span class=\"est\">— the room is controlled against their average",
+                  "Windows and doors <span class=\"est\">— optional · heating and cooling pause while one is open",
+                  "Heat with the air conditioner", "Keep the floor warm", "Add temperature sensor",
+                  "Add contact sensor", "Add floor loop", "Add radiator valve", "Set air conditioner",
+                  "Follow another room", "Also pause cooling", "Pause radiators and AC after",
+                  "Pause floor loops after", "Change in Underfloor heating", "Wired the other way round",
+                  "Boost starts", "Boost stops", "Keep the floor loop open",
+                  "Safety: close the loop if the room is above target by",
+                  "A sensor silent for longer than this drops out of the average"):
+        assert words in settings, words
+
+
+def test_the_floor_delay_is_underfloor_heatings_and_read_only(source: str):
+    settings = between(source, "  roomSettings() {", "  // ---- House · Season")
+    assert "window_delay_s" in settings
+    assert 'data-field="window_delay_s"' not in source
+
+
+def test_the_explainers_are_the_canvases(source: str):
+    assert "A sensor that has not reported for this long is left out of the room average." in source
+    assert "so walking through a door does not count." in source
+
+
+def test_now_shows_the_canvases_sources_and_notices(source: str):
+    now = between(source, "  roomNow() {", "  // ---- a room · Settings") + between(source, "  _sensorWord(", "  _notLinked(")
+    for words in ("Average of", "Boosting", "Paused", "Keep the floor warm", "Towel rail",
+                  "No valve · warm whenever the boiler heats", "Window open", "Frost protection still applies below",
+                  "Sensors, windows and humidity are checked every minute."):
+        assert words in now, words
+
+
+def test_the_rooms_list_shows_the_new_chips(source: str):
+    rooms = between(source, "  heatOf(room", "  // ---- a room · Now")
+    for words in ("Window open · paused", "AC boost", "keep warm", "Towel rail", "avg of "):
+        assert words in rooms, words
+
+
+def test_a_failed_subscription_is_tried_again(source: str):
+    sub = between(source, "  _sub(key, type, want) {", "  /** The module's latest push")
+    assert "failedAt" in sub
+
+
+def test_an_unchanged_sensor_reads_steady(source: str):
+    rate = between(source, "const rateOf = ", "};")
+    assert "points.length < 1" in rate
 
 
 def test_settings_are_saved_as_the_types_the_record_keeps(source: str):
@@ -232,6 +286,8 @@ def test_settings_are_saved_as_the_types_the_record_keeps(source: str):
     payload = between(source, "  roomPayload() {", "  async _delete() {")
     assert "draft.allow_ac_heat = draft.allow_ac_heat === true" in payload
     assert "draft.offset_correction = draft.offset_correction === true" in payload
+    for key in ("window_pause_cooling", "floor", "keep_warm", "towel_rail"):
+        assert f"draft.{key} = draft.{key} === true" in payload, key
 
 
 def test_removing_a_heater_forgets_its_wiring_too(source: str):

@@ -129,9 +129,15 @@ async def test_clearing_the_source_is_how_seasons_are_switched_off(
 
 
 async def _advance(hass: HomeAssistant, freezer, hours: float) -> None:
-    """Let the loop tick through `hours` of clock, ten minutes at a time."""
+    """Let the loop tick through `hours` of clock, ten minutes at a time.
+
+    The room's sensor reports every ten minutes, as a real one does: since
+    0.22 a sensor silent past its limit is no reading at all.
+    """
     for _ in range(int(hours * 6)):
         freezer.tick(timedelta(minutes=10))
+        if (room_sensor := hass.states.get("sensor.bedroom_temperature")) is not None:
+            hass.states.async_set(room_sensor.entity_id, room_sensor.state, room_sensor.attributes)
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
 

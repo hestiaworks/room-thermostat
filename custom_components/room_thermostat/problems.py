@@ -5,8 +5,12 @@ the Rooms list, Diagnostics on a room). Titles name no room: the page adds it
 where rooms are mixed. Pure: no Home Assistant.
 
 - The temperature sensor is gone (unavailable, unknown, missing) for 5 min, or
-  has not reported for 90 min: critical. Many battery sensors report only about
-  once an hour, so 90 min is "missed a report", not "slow".
+  has not reported for the room's silent limit (90 min unless set): critical.
+  Many battery sensors report only about once an hour, so 90 min is "missed a
+  report", not "slow". With several sensors, one gone or silent is a warning
+  (it is left out of the average); all of them is critical. A room with no
+  sensor that follows another has none to lose.
+- A window or door open past the room's pause delay: info.
 - A heater or the air conditioner unavailable for 5 min: warning.
 - Humidity above 70 % or below 35 % for 3 h or more in one stretch within the
   last 24 h: info.
@@ -41,6 +45,16 @@ class Reading:
     state: str
     last_changed: float
     last_reported: float
+    entity_id: str = ""
+
+
+@dataclass(frozen=True)
+class WindowState:
+    """A window or door contact: on is open."""
+
+    entity_id: str
+    state: str
+    last_changed: float
 
 
 @dataclass(frozen=True)
@@ -64,9 +78,12 @@ def _gone(state: str) -> bool:
     return state in ("unavailable", "unknown", "")
 
 
-def _sensor(reading: Reading | None, now: float) -> Problem | None:
-    blind = ("No reading, so the room cannot tell how warm it is. Until the sensor reports, its heating "
-             "runs 10 min in every hour so nothing can freeze. Check the sensor's battery or connection.")
+BLIND = ("No reading, so the room cannot tell how warm it is. Until a sensor reports, its heating "
+         "runs 10 min in every hour so nothing can freeze. Check the sensor's battery or connection.")
+
+
+def _sensor(reading: Reading | None, now: float, stale: float = SILENT_S) -> Problem | None:
+    blind = BLIND
     if reading is None:
         return Problem("sensor_silent", "critical", "Temperature sensor not found", blind)
     if _gone(reading.state):
@@ -76,11 +93,46 @@ def _sensor(reading: Reading | None, now: float) -> Problem | None:
         return Problem("sensor_silent", "critical", f"Temperature sensor not reporting for {dur(gone_for)}",
                        blind, since=reading.last_changed)
     quiet = now - reading.last_reported
-    if quiet >= SILENT_S:
+    if quiet >= stale:
         return Problem("sensor_silent", "critical", f"Temperature sensor silent for {dur(quiet)}",
-                       "The room is still controlled on its last reading, which may no longer be true. "
-                       "Check the sensor's battery.", since=reading.last_reported)
+                       blind, since=reading.last_reported)
     return None
+
+
+def _bad_since(reading: Reading, now: float, stale: float) -> tuple[str, float] | None:
+    """('not reporting' | 'silent', since) for a sensor the average leaves out, else None."""
+    if _gone(reading.state):
+        return ("not reporting", reading.last_changed) if now - reading.last_changed >= GONE_S else None
+    return ("silent", reading.last_reported) if now - reading.last_reported >= stale else None
+
+
+def _sensors(readings: list[Reading], now: float, stale: float) -> list[Problem]:
+    bad = [(i, r, _bad_since(r, now, stale)) for i, r in enumerate(readings)]
+    if all(b for _i, _r, b in bad):
+        since = max(b[1] for _i, _r, b in bad)
+        return [Problem("sensor_silent", "critical", f"No temperature reading for {dur(now - since)}",
+                        BLIND, since=since)]
+    good = ", ".join(r.entity_id for _i, r, b in bad if not b)
+    return [Problem(f"sensor_silent:{r.entity_id}", "warning", f"Sensor {i + 1} {b[0]} for {dur(now - b[1])}",
+                    f"Left out of the average until it reports again. The room runs on {good}. "
+                    "Check the sensor's battery.", since=b[1])
+            for i, r, b in bad if b]
+
+
+def _window(windows: list[WindowState], delay: float, now: float, paused: str | None,
+            frost: float) -> Problem | None:
+    opened = [w for w in windows if w.state == "on"]
+    if not opened:
+        return None
+    first = min(opened, key=lambda w: w.last_changed)
+    open_for = now - first.last_changed
+    if open_for < delay:
+        return None
+    what = "Door" if "door" in first.entity_id else "Window"
+    title = f"{what} open {dur(open_for)}" + (f" · {paused} paused" if paused else "")
+    return Problem("window", "info", title,
+                   f"Resumes when it closes. Frost protection still applies below {frost:g} °C.",
+                   since=first.last_changed)
 
 
 def _device(device: Device, now: float) -> Problem | None:
@@ -130,7 +182,25 @@ def humidity_problems(points: list[tuple[float, float | None]], start: float, en
     return out
 
 
-def room_problems(reading: Reading | None, devices: list[Device], humidity: list[Problem],
-                  now: float) -> list[Problem]:
-    out = [p for p in (_sensor(reading, now), *(_device(d, now) for d in devices)) if p]
+def room_problems(reading: Reading | list[Reading] | None, devices: list[Device], humidity: list[Problem],
+                  now: float, *, stale: float = SILENT_S, follows: bool = False,
+                  windows: list[WindowState] | None = None, window_delay: float = 60.0,
+                  paused: str | None = None, frost: float = 5.0) -> list[Problem]:
+    """Every problem in a room, worst first.
+
+    `reading` is the one sensor, or the list of them; an empty list is a room
+    with no sensor, which is a problem unless it `follows` another room.
+    `paused` is what an open window stops ("heating", "cooling"), or None.
+    """
+    if isinstance(reading, list):
+        if not reading:
+            sensor = [] if follows else [p for p in (_sensor(None, now),) if p]
+        elif len(reading) == 1:
+            sensor = [p for p in (_sensor(reading[0], now, stale),) if p]
+        else:
+            sensor = _sensors(reading, now, stale)
+    else:
+        sensor = [p for p in (_sensor(reading, now, stale),) if p]
+    window = _window(windows or [], window_delay, now, paused, frost)
+    out = sensor + [p for p in (*(_device(d, now) for d in devices), window) if p]
     return sorted(out + humidity, key=lambda p: _RANK[p.severity])
