@@ -264,51 +264,81 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
 .prose p{margin:0}
 .prose p + p{margin-top:12px}
 .prose b{color:var(--ink);font-weight:600}
-/* history: the three lanes, ported unchanged in behaviour */
-.lane-cap{min-height:40px;display:flex;align-items:center;gap:12px;padding:8px 16px;font:600 11px/1.3 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);flex-wrap:wrap}
-.lane-cap .aside{margin-left:auto;font:400 12px/1.4 Barlow;text-transform:none;letter-spacing:0}
-.lanes > .lane,.lanes > .lane-key,.lanes > .strip + .strip,.lanes > .axis-row{border-top:0}
-.lane{display:flex;gap:20px;padding:16px 20px 12px}
-.lane .gutter{flex:none;width:152px;position:relative;font:400 12px/1 Barlow;color:var(--muted)}
-.lane .gutter span{position:absolute;right:0}
-.lane .plot{flex:1;min-width:0;position:relative}
-.lane svg,.strip svg,.signature-plot svg{display:block;width:100%}
-.lane svg[data-lane]{touch-action:none}
-.lane-key{display:flex;flex-wrap:wrap;gap:16px;padding:0 20px 14px 192px;font:400 12px/1.4 Barlow;color:var(--muted)}
-.lane-key span{display:flex;align-items:center;gap:7px}
-.lane-key i{display:block}
-.strip{min-height:36px;display:flex;align-items:center;gap:20px;padding:0 20px}
-.strip .naming{flex:0 0 152px;display:flex;align-items:baseline;gap:10px;min-width:0}
-.strip .naming b{flex:1;min-width:0;font:400 13px/1.4 Barlow;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.strip .naming small{flex:none;font:500 12px/1 'Roboto Mono',monospace;color:var(--muted)}
-.strip .plot{flex:1;min-width:0}
-.axis-row{display:flex;justify-content:space-between;padding:10px 20px 14px 192px;font:400 12px/1 Barlow;color:var(--muted)}
-line.crosshair{stroke:var(--ink);stroke-width:1;opacity:.55}
-.readout{position:absolute;top:8px;z-index:4;pointer-events:none;background:var(--raised);border:1px solid var(--line);padding:12px;min-width:190px}
-.readout[data-side=right]{margin-left:12px}
-.readout[data-side=left]{margin-right:12px}
-.readout p{display:flex;align-items:center;gap:8px;font:400 13px/1.6 Barlow;white-space:nowrap;margin:0}
-.readout p strong{margin-left:auto;font-variant-numeric:tabular-nums}
-.readout .when{font:500 12px/1.4 'Roboto Mono',monospace;color:var(--muted);padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
-.readout .swatch{display:inline-block;width:10px;height:10px;flex:none}
-.lead{max-width:760px;margin:0 0 12px}
-.after{font:400 12px/1.45 Barlow;color:var(--muted);margin-top:8px}
-.grid-table{display:grid;border:1px solid var(--line);background:var(--surface)}
-.grid-table .th{padding:10px 16px;font:600 11px/1 Barlow;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.grid-table .td{padding:12px 16px;border-top:1px solid var(--line);font:400 14px/1.4 Barlow}
-.grid-table .num{text-align:right;font-variant-numeric:tabular-nums}
-.grid-table .mono{font:500 13px/1.4 'Roboto Mono',monospace}
-.grid-table .quiet{font:400 13px/1.4 Barlow;color:var(--muted)}
-.what-if{grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,1fr)) minmax(0,1.4fr)}
-.rooms-table{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) minmax(0,1.5fr)}
-.signature-split{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
-.signature-plot{border:1px solid var(--line);background:var(--surface);padding:20px}
-.signature-plot .holder{position:relative}
-.signature-plot .ytick{position:absolute;right:94.4%;transform:translateY(-50%);font:400 11px/1 Barlow;color:var(--muted)}
-.signature-plot .xrow{display:flex;justify-content:space-between;gap:12px;padding:6px 1.9% 0 6.9%;font:400 11px/1 Barlow;color:var(--muted)}
-.signature-note{font:400 13px/1.5 Barlow;color:var(--muted)}
-@container page (max-width:1000px){
- .signature-split{grid-template-columns:minmax(0,1fr)}
+/* history and weather (0.22), from the canvas */
+.bp{--c-set:#F2F5F7;--c-return:#5B9BEF;--hum-band:rgba(79,195,201,.10);--heat-band:rgba(243,109,33,.12)}
+.bp.light{--c-set:#14171A;--c-return:#2E6FE0;--c-hum:#0F8A91;--hum-band:rgba(15,138,145,.10)}
+.plot{position:relative;height:200px;margin-left:34px}
+.plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center}
+.ylab{position:absolute;left:-34px;width:28px;text-align:right;font:400 11px/1 Barlow;color:var(--muted);transform:translateY(-50%)}
+.xax.abs{display:block;position:relative;height:11px}
+.xax.abs span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.lanes{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.lane{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center}
+.lane .ln{font:600 10px/1 Barlow;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);overflow:hidden;white-space:nowrap}
+.lane .cells{display:flex;height:12px;background:var(--raised)}
+.lane .cells > div{flex:1}
+.htable{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(5,minmax(96px,1fr));gap:12px;align-items:center;padding:10px 16px;min-width:720px}
+.htable .was{display:block;font-size:12px}
+.hx-dates{flex-wrap:nowrap}
+.hx-dates .inp{width:auto;min-width:0}
+.wx-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:14px 20px 0}
+.wx-read{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin:12px 20px 4px;padding:10px 12px;background:var(--raised);border-radius:2px;min-height:40px}
+.band > .wx-read,.band > .wx-stack,.band > .wx-xax,.band > .wx-gk{border-top:0}
+.wx-d{font:600 14px/1.2 Barlow}
+.wx-v{white-space:nowrap;font:400 13px/1.3 Barlow}
+.wx-v b{font-weight:600}
+.wx-stack{position:relative;padding:4px 20px 0;margin-right:64px;--pl:54px;--pr:20px}
+.wx-pt{font:600 12px/1.3 Barlow;color:var(--muted);margin:14px 0 6px 34px}
+.wx-pt .small{font-weight:400}
+.wx-p{position:relative;margin-left:34px}
+.wx-p svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wx-rl{position:absolute;left:calc(100% + 6px);transform:translateY(-50%);font:600 12px/1 Barlow;white-space:nowrap}
+.wx-g{position:relative;height:22px;margin:6px 0 0 34px}
+.wx-gc{position:absolute;top:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:1px}
+.wg{display:inline-block;font-style:normal}
+.wg.sun{width:9px;height:9px;border-radius:50%;background:var(--pending)}
+.wg.cloud{width:12px;height:7px;border-radius:4px;background:var(--muted);opacity:.7}
+.wg.wind{font:700 11px/1 Barlow;color:var(--c-hum)}
+.wx-gk{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin:10px 20px 0 54px}
+.wx-gk > span{display:inline-flex;align-items:center;gap:6px}
+.wx-cl{position:absolute;right:4px;color:var(--c-ac)}
+.wx-x{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--ink);opacity:.55;pointer-events:none}
+.wx-snap{position:absolute;top:0;bottom:0;left:var(--pl);right:var(--pr);display:flex}
+.wx-snap button{flex:1;min-width:0;border:0;background:transparent;cursor:pointer;padding:0}
+.wx-snap button:hover{background:var(--ink);opacity:.05}
+.wx-snap button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.wx-xax{position:relative;height:16px;margin:8px 84px 0 54px;font:400 11px/1 Barlow;color:var(--muted)}
+.wx-xax span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.lg{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:2px;padding:4px 8px;color:var(--muted);font:400 12px/1 Barlow;cursor:pointer}
+.lg.off{opacity:.55;text-decoration:line-through}
+.lg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.wx-n{margin-top:auto;opacity:.85}
+.rk{display:grid;grid-template-columns:170px minmax(0,1fr) 210px;align-items:center;gap:6px 12px;min-height:34px}
+.rk-l{font:600 13px/1.2 Barlow;min-width:0}
+.rk-v{font:400 14px/1.2 Barlow;white-space:nowrap}
+.rk-n{grid-column:2/-1;margin:-4px 0 6px}
+.rk .hb-f.hot{background:var(--accent)}
+.wx-later{opacity:.9}
+.wx-later .chart{padding-top:8px}
+.wx-fl{position:absolute;transform:translate(-50%,-120%);white-space:nowrap}
+.plot.dual{margin-right:40px}
+.ylab.r{left:auto;right:-40px;text-align:left}
+.xax.dual{margin-right:40px}
+.lanes.dual{padding-right:40px}
+.sw.edge{border:1px solid var(--line)}
+@container page (max-width:640px){
+ .wx-stack{margin-right:0;padding:4px 16px 0;--pl:50px;--pr:16px}
+ .wx-rl{display:none}
+ .wx-xax{margin:8px 16px 0 50px}
+ .rk{grid-template-columns:minmax(0,1fr) auto}
+ .rk-v{white-space:normal;text-align:right}
+ .rk-v .small{display:block;white-space:nowrap}
+ .rk .hb-t{grid-column:1/-1;grid-row:2}
+ .rk-n{grid-column:1/-1}
+ .wx-gk{margin:10px 16px 0}
+ .xax.abs span:nth-child(even){visibility:hidden}
 }
 @container page (max-width:760px){
  .appbar,.tabs{padding-left:16px;padding-right:16px}
@@ -351,24 +381,6 @@ line.crosshair{stroke:var(--ink);stroke-width:1;opacity:.55}
  .row > .grow{flex:1 1 220px}
  .confirm{padding:14px 16px}
  .notice{padding:12px 16px}
- .lane{padding:14px 16px 10px}
- .lane .gutter{display:none}
- .lane-key,.axis-row{padding-left:16px;padding-right:16px}
- .strip{padding:0 16px;gap:12px}
- .strip .naming{flex:0 0 96px}
- .what-if,.rooms-table{grid-template-columns:minmax(0,1fr)}
- .grid-table .th{display:none}
- .grid-table .td{border-top:0;padding:6px 16px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;text-align:left}
- .grid-table .td[data-label]::before{content:attr(data-label);color:var(--muted);font:400 13px/1.4 Barlow}
- .grid-table .td.key{border-top:1px solid var(--line);padding-top:14px;font:600 15px/1.3 Barlow;color:var(--ink)}
- .grid-table .td.key:first-of-type{border-top:0}
- .grid-table .td.verdict{padding-bottom:14px}
- /* The signature's gutter is a few percent of 640; on a phone that is not
-    enough room for "13 h" and the label lands on the chart. */
- .signature-plot{padding:14px}
- .signature-plot .ytick{display:none}
- .signature-plot .xrow{padding-left:0;padding-right:0}
- .readout{min-width:150px;padding:8px}
  .prose{padding:14px 16px}
  .bp input,.bp select{font-size:16px}
 }
@@ -451,9 +463,6 @@ const MODE_WORD = Object.fromEntries(MODES);
 /** The air conditioner controls a room may show (const.CONTROLS). */
 const CONTROLS = [["fan_mode", "Fan speed"], ["swing_mode", "Swing"], ["swing_horizontal_mode", "Side-to-side swing"], ["preset_mode", "Presets"]];
 const STRATEGIES = [["passthrough", "Pass-through"], ["gated", "Gating"]];
-const ROOM_COLOURS = ["#5FA8E8", "#6FCF7F", "#D08CB8", "#E8C15F", "#9A8CE8"];
-const LANE = { season: "#1C1408", band: "#242B33", deficit: "#3B1A16", ran: "#3A2510" };
-const SPANS = ["24h", "7d", "30d", "90d"];
 /** A room with no schedule yet (model.Room.schedule). */
 const SCHED_EMPTY = { on: false, every_day: true, weekdays: [], weekend: [] };
 /** The canvas's floor-setback explainer (INFO.setback). */
@@ -474,18 +483,6 @@ const number = (value, digits = 1) =>
   value === null || value === undefined || value === "" || Number.isNaN(Number(value)) ? "—" : Number(value).toFixed(digits);
 const deg = (value) => (value === null || value === undefined ? "—" : `${number(value)}°`);
 const clone = (v) => JSON.parse(JSON.stringify(v));
-
-/** A moment in full, for a readout. */
-const momentLabel = (timestamp) => {
-  const at = new Date(timestamp * 1000);
-  return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-};
-const when = (timestamp, span) => {
-  const at = new Date(timestamp * 1000);
-  return span === "24h"
-    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : at.toLocaleDateString([], { day: "numeric", month: "short" });
-};
 
 // ---- clock words: 24-hour, English day and month names, as the canvas writes them -------------
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -628,13 +625,25 @@ const rateOf = (points, now) => {
   return `${word} · last ${mins} min`;
 };
 
+/** House · History: a colour per room, in the canvas's order. */
+const HX_COLOURS = ["var(--accent)", "var(--c-ac)", "var(--ok)", "var(--c-floor)", "var(--pending)", "var(--c-return)", "var(--muted)", "var(--c-hum)", "#D08CB8", "#E8C15F"];
+/** The canvas's explanations for the history and weather screens. */
+const HX_INFO = {
+  humBand: ["Humidity band", "40–60 % is comfortable and healthy indoors. Below about 35 % for hours the air is dry: static, dry eyes and throat, common in winter. Above about 70 % for hours, moisture condenses on cold walls and windows and mould can start, especially in a bathroom. At normal room temperatures humidity barely changes how warm the air feels."],
+  heatRate: ["Typical heating rate", "How fast this room usually warms while its heat source runs: the median over the last 7 days. 1 divided by this number is roughly how many hours one degree takes, so +0.35 °C/h is about 3 hours per degree."],
+  coolRate: ["Cooling rate", "How fast the room loses heat with all heating off, measured overnight and shown with the outside temperature at the time. Rooms that cool fastest lose the most heat, often through a door or window. Later this tells the system how early to start heating before a schedule change."],
+  overshoot: ["Overshoot after heating stops", "How far the room keeps rising after its heat source switches off. A heated floor keeps releasing heat for hours after the valve closes, so it often overshoots by half a degree or more; radiators barely do. This is the data a later \"close early\" feature learns from."],
+  wxRooms: ["Rooms that feel the cold most", "For each room: how many more hours its heating runs for every 1 °C colder outside, and how much more on windy days. A room high on this list loses heat fastest. It is the place to look for draughts or missing insulation, and it shows whether a fix worked."],
+  wxForecast: ["Forecast and suggestions", "Once the house has a full heating season of data, the next 48 hours are predicted from the Met.no forecast and how the house reacted to similar weather before. The suggestions below are examples of what it will say. They stay suggestions until you switch them to automatic."],
+};
+
 /** Where an address points. Old addresses (#house, #history) still open the screen they meant. */
 const parseRoute = (hash) => {
   const [a, b, c] = String(hash || "").replace(/^#/, "").split("/").filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch (_e) { return p; } });
   if (a === "history") return { view: "house", tab: "history" };
-  if (a === "house") return { view: "house", tab: b === "history" ? "history" : "season" };
+  if (a === "house") return { view: "house", tab: ["history", "weather"].includes(b) ? b : "season" };
   if (a === "rooms" && b === "new") return { view: "room", id: "new", tab: "settings" };
-  if (a === "rooms" && b) return { view: "room", id: b, tab: c === "settings" ? "settings" : "now" };
+  if (a === "rooms" && b) return { view: "room", id: b, tab: ["settings", "history"].includes(c) ? c : "now" };
   return { view: "rooms" };
 };
 const hashOf = (r) => (r.view === "house" ? `#house/${r.tab}`
@@ -669,10 +678,8 @@ class RoomThermostatPage extends HTMLElement {
       if (sb) { if (e.detail === 0) this._stepBy(sb, Number(sb.dataset.sb)); return; }
       this._click(e);
     });
-    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); else this._crossAt(e); });
+    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); });
     for (const ev of ["pointerup", "pointercancel", "pointerleave"]) this._root.addEventListener(ev, () => this._holdStop());
-    this._root.addEventListener("pointermove", (e) => this._crossAt(e));
-    this._root.addEventListener("pointerout", (e) => { if (e.target.closest?.("svg[data-lane]") && !e.relatedTarget?.closest?.("svg[data-lane]")) this._crossHide(); });
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
     this._root.addEventListener("keydown", (e) => this._key(e));
@@ -917,7 +924,10 @@ class RoomThermostatPage extends HTMLElement {
       this._saved = null;
       this._draft = null;
     }
-    if (r.view === "house" && (!this._history || this._history.span !== this._s.span)) this._loadHistory();
+    if (r.view === "house" && r.tab === "season" && (!this._history || this._history.span !== this._s.span)) this._loadHistory();
+    if (r.view === "house" && r.tab === "history") this._loadHouseHistory();
+    if (r.view === "house" && r.tab === "weather") this._loadWeather();
+    if (r.view === "room" && r.tab === "history" && r.id !== "new") this._loadRoomHistory(r.id);
   }
 
   _room(id) {
@@ -1136,6 +1146,7 @@ class RoomThermostatPage extends HTMLElement {
     const act = el.dataset.act;
     const v = el.dataset.v;
     const d = this._draft;
+    if (act.startsWith("hx-")) { this._hxClick(act, v); return; }
     if (act === "go") this._go(parseRoute(v));
     else if (act === "open-room") this._go({ view: "room", id: v, tab: "now" });
     else if (act === "add-room") this._go({ view: "room", id: "new", tab: "settings" });
@@ -1146,8 +1157,6 @@ class RoomThermostatPage extends HTMLElement {
     else if (act === "dd-close") this._set({ openDd: null });
     else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._ddPick(v.slice(0, i), v.slice(i + 1)); }
     else if (act === "target") { const i = v.lastIndexOf(":"); this._nudge(v.slice(0, i), Number(v.slice(i + 1))); }
-    else if (act === "span") { this._s.span = v; this._history = null; this._crossHide(); this._loadHistory(); this._render(); }
-    else if (act === "series") { this._hidden.has(v) ? this._hidden.delete(v) : this._hidden.add(v); this._render(); }
     else if (act === "room-history") {
       this._hidden = new Set((this._rooms || []).filter((room) => room.id !== v).map((room) => room.id));
       this._go({ view: "house", tab: "history" });
@@ -1427,6 +1436,7 @@ class RoomThermostatPage extends HTMLElement {
 
   _ddPick(key, value) {
     this._s.openDd = null;
+    if (key.startsWith("hx-")) { this._hxDd(key, value); return; }
     if (key.startsWith("mode:")) { this.setMode(key.slice(5), value); return; }
     if (key.startsWith("hold:")) this._s.holdFor = { ...this._s.holdFor, [key.slice(5)]: value };
     if (key === "strategy" && this._draft) this._draft.cooling_strategy = value;
@@ -1456,6 +1466,7 @@ class RoomThermostatPage extends HTMLElement {
     const el = e.target;
     if (el.dataset.pkSearch !== undefined) { this._s.pkq = el.value; this._render(); return; }
     if (el.dataset.hm) { this._hmInput(el, e.type); return; }
+    if (el.dataset.hx !== undefined) { this._hxInput(el, e); return; }
     const d = this._draft;
     if (!d) return;
     if (el.dataset.schedOn !== undefined) { this._schedOn(el.checked); return; }
@@ -1785,8 +1796,8 @@ class RoomThermostatPage extends HTMLElement {
     const r = this._s.route;
     const body = !this._rooms
       ? `<main>${this._error ? "" : `<div class="empty">Reading the rooms…</div>`}</main>`
-      : r.view === "house" ? (r.tab === "history" ? this.historyTab() : this.seasonTab())
-        : r.view === "room" ? (r.tab === "settings" ? this.roomSettings() : this.roomNow()) : this.roomsTab();
+      : r.view === "house" ? (r.tab === "history" ? this.historyTab() : r.tab === "weather" ? this.weatherTab() : this.seasonTab())
+        : r.view === "room" ? (r.tab === "settings" ? this.roomSettings() : r.tab === "history" ? this.roomHistory() : this.roomNow()) : this.roomsTab();
     const html = `<style>${STYLES}</style><div class="bp${this.classList.contains("light") ? " light" : ""}">${this._appbar()}${this._tabs()}${
       this._error ? `<div class="notice error" role="alert">${esc(this._error)}</div>` : ""}${body}</div>`;
     if (html === this._html) return;
@@ -1801,7 +1812,6 @@ class RoomThermostatPage extends HTMLElement {
       morphChildren(this._root, next.content);
     }
     this._placePopovers();
-    if (this._cross) this._crossShow(this._cross.lane, this._cross.fraction);
   }
 
   _placePopovers() {
@@ -1831,7 +1841,7 @@ class RoomThermostatPage extends HTMLElement {
   _tabs() {
     const r = this._s.route;
     const tabs = r.view === "room"
-      ? (r.id === "new" ? [["settings", "Settings"]] : [["now", "Now"], ["settings", "Settings"]]).map(([k, label]) =>
+      ? (r.id === "new" ? [["settings", "Settings"]] : [["now", "Now"], ["history", "History"], ["settings", "Settings"]]).map(([k, label]) =>
         [label, k === r.tab, `#rooms/${encodeURIComponent(r.id)}/${k}`])
       : [["Rooms", r.view === "rooms", "#rooms"], ["House", r.view === "house", `#house/${this._s.houseTab}`]];
     return `<div class="tabs" role="tablist">${tabs.map(([label, on, hash]) =>
@@ -2298,7 +2308,7 @@ class RoomThermostatPage extends HTMLElement {
 
   _houseToolbar(right = "") {
     const tab = this._s.route.tab;
-    return `<div class="toolbar"><div class="seg" role="group" aria-label="House view">${[["history", "History"], ["season", "Season"]].map(([k, label]) =>
+    return `<div class="toolbar"><div class="seg" role="group" aria-label="House view">${[["history", "History"], ["season", "Season"], ["weather", "Weather"]].map(([k, label]) =>
       `<button class="${tab === k ? "on" : ""}" aria-pressed="${tab === k}" data-act="house-tab" data-v="${k}">${label}</button>`).join("")}</div><span class="spacer"></span>${right}</div>`;
   }
 
@@ -2396,7 +2406,7 @@ class RoomThermostatPage extends HTMLElement {
     </div></div></section>`;
   }
 
-  // ---- House · History (the lanes, unchanged in behaviour) --------------------------------------
+  // ---- Season's suggestion reads the 90-day answer; nothing else does any more -------------------
 
   async _loadHistory() {
     const span = this._s.span;
@@ -2413,433 +2423,653 @@ class RoomThermostatPage extends HTMLElement {
     this._render();
   }
 
-  /** What each room was set to, which the record does not keep. */
-  setpointOf(roomId) {
-    const target = this.liveOf(this._room(roomId)).target;
-    return typeof target === "number" ? target : null;
+  // ---- History and weather (0.22): House · History, Room · History, House · Weather ---------------
+
+  /** What the history screens are showing, kept apart from the rest of the page's state. */
+  _hv() {
+    if (!this._hx) {
+      const to = new Date();
+      const from = new Date(to.getTime() - 6 * 86400000);
+      const day = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      this._hx = { span: "7d", compare: true, cmp: "previous", from: day(from), to: day(to), rspan: "24h", wspan: "30d", wxHidden: {}, wxCross: null };
+    }
+    return this._hx;
   }
 
-  /**
-   * Everything the three lanes and the tables are drawn from, computed here:
-   * the answer already carries the outdoor series, the average, the season
-   * spans and each room's demand, and every number below is arithmetic over those.
-   */
-  lanes() {
-    const data = this._history;
-    const house = this._house;
-    const limit = Number(house.heat_limit);
-    const hysteresis = Number(house.heat_limit_hysteresis);
-    const count = data.buckets;
-    const hours = (data.end - data.start) / 3600;
-    const perBucket = hours / count;
-    const inSeason = Array.from({ length: count }, (_, index) => {
-      const at = data.start + ((data.end - data.start) * (index + 0.5)) / count;
-      return data.seasons.some(([from, to]) => at >= from && at < to);
-    });
-    const rooms = Object.entries(data.series.rooms).map(([id, room], index) => {
-      const setpoint = this.setpointOf(id);
-      // A room switched off is not being held back by the season; it is off
-      // because somebody turned it off. Counting that as what the rule cost
-      // would paint the whole lane red on a house with the heating away.
-      const asking = ["heat", "heat_cool"].includes(this.liveOf(this._room(id) || { id }).mode);
-      const demand = data.demand[id] || [];
-      const ran = demand.map((value) => Boolean(value));
-      const readings = room.points;
-      // Below setpoint while nothing ran: what the season rule cost.
-      const left = readings.map((value, i) => asking && value !== null && setpoint !== null && !ran[i] && value < setpoint - 0.15);
-      let ranHours = 0;
-      let leftHours = 0;
-      let degreeHours = 0;
-      readings.forEach((value, i) => {
-        if (ran[i]) ranHours += perBucket;
-        if (left[i]) {
-          leftHours += perBucket;
-          degreeHours += Math.abs(value - setpoint) * perBucket;
-        }
-      });
-      const seen = readings.filter((value) => value !== null);
-      return {
-        id, name: room.name, points: readings, setpoint, ran, left, asking,
-        colour: ROOM_COLOURS[index % ROOM_COLOURS.length],
-        ranHours, leftHours, degreeHours,
-        low: seen.length ? Math.min(...seen) : null,
-        high: seen.length ? Math.max(...seen) : null,
-      };
-    });
-    return { data, limit, hysteresis, count, hours, perBucket, inSeason, rooms };
+  /** A custom range as timestamps: from the start of the first day to the end of the last. */
+  _customRange() {
+    const v = this._hv();
+    const a = new Date(`${v.from}T00:00`);
+    const b = new Date(`${v.to}T00:00`);
+    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
+    b.setDate(b.getDate() + 1);
+    return b > a ? { start: a.getTime() / 1000, end: Math.min(b.getTime(), Date.now()) / 1000 } : null;
   }
 
-  /** The same window replayed against other limits, with the dwell ignored. */
-  whatIf(model) {
-    const damped = model.data.series.damped;
-    const known = damped.filter((value) => value !== null && value !== undefined);
-    if (!known.length) return [];
-    const current = model.limit;
-    const candidates = [current - 2, current - 1, current, current + 1, current + 2];
-    return candidates.map((limit) => {
-      const inSeason = damped.map((value) => value !== null && value < limit);
-      const share = Math.round((inSeason.filter(Boolean).length / model.count) * 100);
-      let run = 0;
-      let cold = 0;
-      model.rooms.forEach((room) => {
-        room.points.forEach((value, index) => {
-          if (value === null || room.setpoint === null) return;
-          const below = value < room.setpoint - 0.15;
-          if (below && inSeason[index]) run += model.perBucket;
-          if (below && !inSeason[index]) cold += model.perBucket;
-        });
-      });
-      return {
-        limit,
-        inSeason: `${share} %`,
-        run: `${run.toFixed(1)} h`,
-        cold: `${cold.toFixed(1)} h`,
-        current: Math.abs(limit - current) < 0.01,
-        note: Math.abs(limit - current) < 0.01 ? "what you have now"
-          : limit > current ? "warmer, and the equipment runs more" : "colder, and it runs less",
-      };
-    });
+  /** The question House · History asks, or null when the custom days make no sense. */
+  _hhMsg() {
+    const v = this._hv();
+    const msg = { type: "room_thermostat/house_history", span: v.span };
+    if (v.span === "custom") {
+      const range = this._customRange();
+      if (!range) return null;
+      Object.assign(msg, range);
+    }
+    if (v.compare) msg.compare = v.cmp;
+    return msg;
   }
 
-  laneOne(model) {
-    const { data } = model;
-    const width = 1000;
-    const height = 230;
-    const outs = [...data.series.outdoor, ...data.series.damped].filter((value) => value !== null && value !== undefined);
-    if (!outs.length) return { svg: `<p class="small">Nothing recorded over this span yet.</p>`, top: "—", bottom: "—", limitTop: "50%" };
-    const low = Math.min(...outs, model.limit - 2.4) - 0.6;
-    const high = Math.max(...outs, model.limit + 2.4) + 0.6;
-    const y = (value) => ((high - value) / (high - low)) * height;
-    const x = (index) => (index / Math.max(1, model.count - 1)) * width;
-    // A sensor that was offline did not read zero: a gap breaks the line.
-    const line = (points) => {
+  async _loadHouseHistory() {
+    const msg = this._hhMsg();
+    if (!msg) { this._render(); return; }
+    const key = JSON.stringify(msg);
+    if (this._hh?.key === key || this._hhLoading === key) return;
+    this._hhLoading = key;
+    try {
+      const data = await this._hass.callWS(msg);
+      if (this._hhLoading === key) this._hh = { key, data };
+      if (this._error === LOST) this._error = null;
+    } catch (err) {
+      if (this._hhLoading === key) this._hh = { key, error: errText(err) };
+      if (errText(err) === LOST) this._error = LOST;
+    }
+    if (this._hhLoading === key) this._hhLoading = null;
+    this._render();
+  }
+
+  async _loadRoomHistory(roomId) {
+    const span = this._hv().rspan;
+    const key = `${roomId}|${span}`;
+    if (this._rh?.key === key || this._rhLoading === key) return;
+    this._rhLoading = key;
+    try {
+      const data = await this._hass.callWS({ type: "room_thermostat/room_history", room_id: roomId, span });
+      if (this._rhLoading === key) this._rh = { key, data };
+    } catch (err) {
+      if (this._rhLoading === key) this._rh = { key, error: errText(err) };
+      if (errText(err) === LOST) this._error = LOST;
+    }
+    if (this._rhLoading === key) this._rhLoading = null;
+    this._render();
+  }
+
+  async _loadWeather() {
+    const span = this._hv().wspan;
+    if (this._wx?.span === span || this._wxLoading === span) return;
+    this._wxLoading = span;
+    try {
+      const data = await this._hass.callWS({ type: "room_thermostat/weather", span });
+      if (this._wxLoading === span) this._wx = { span, data };
+    } catch (err) {
+      if (this._wxLoading === span) this._wx = { span, error: errText(err) };
+      if (errText(err) === LOST) this._error = LOST;
+    }
+    if (this._wxLoading === span) this._wxLoading = null;
+    this._render();
+  }
+
+  _hxClick(act, v) {
+    const s = this._hv();
+    if (act === "hx-span") { s.span = v; this._loadHouseHistory(); }
+    else if (act === "hx-room") { this._hidden.has(v) ? this._hidden.delete(v) : this._hidden.add(v); }
+    else if (act === "hx-rspan") { s.rspan = v; this._loadRoomHistory(this._s.route.id); }
+    else if (act === "hx-wspan") { s.wspan = v; s.wxCross = null; this._s.openInfo = null; this._loadWeather(); }
+    else if (act === "hx-wxs") { s.wxHidden = { ...s.wxHidden, [v]: !s.wxHidden[v] }; }
+    else if (act === "hx-day") { s.wxCross = Number(v); this._s.openInfo = null; }
+    this._render();
+  }
+
+  _hxDd(key, value) {
+    if (key === "hx-cmp") { this._hv().cmp = value; this._loadHouseHistory(); }
+    this._render();
+  }
+
+  _hxInput(el, e) {
+    const s = this._hv();
+    if (el.dataset.hx === "compare") { s.compare = el.checked; this._loadHouseHistory(); this._render(); return; }
+    if (e.type !== "change") return;
+    if (el.dataset.hx === "from" || el.dataset.hx === "to") { s[el.dataset.hx] = el.value; this._loadHouseHistory(); this._render(); }
+  }
+
+  /** Where a moment sits across a window, 0–1. */
+  static _at(t, start, end) {
+    return Math.max(0, Math.min(1, (t - start) / Math.max(1, end - start)));
+  }
+
+  /** A series as path data, broken where nothing was recorded. */
+  static _path(points, y, width = 1000) {
+    const n = points.length;
+    const parts = [];
+    let open = false;
+    points.forEach((value, i) => {
+      if (value === null || value === undefined) { open = false; return; }
+      parts.push(`${open ? "L" : "M"}${((i / Math.max(1, n - 1)) * width).toFixed(1)} ${y(value).toFixed(1)}`);
+      open = true;
+    });
+    return parts.join(" ");
+  }
+
+  /** Time labels at real clock boundaries: 3-hourly over a day, daily over a week, weekly beyond. */
+  _timeAxis(start, end) {
+    const span = end - start;
+    const out = [];
+    const place = (t, label) => {
+      const f = RoomThermostatPage._at(t, start, end);
+      // A label hard against either end would sit on its neighbour; it is left out.
+      if (f < 0.04 || f > 0.96) return;
+      const edge = "";
+      out.push(`<span style="left:${(f * 100).toFixed(2)}%${edge}">${esc(label)}</span>`);
+    };
+    const d = new Date(start * 1000);
+    if (span <= 2 * 86400) {
+      const step = span <= 86400 ? 3 : 6;
+      d.setMinutes(0, 0, 0);
+      d.setHours(Math.ceil(d.getHours() / step) * step);
+      for (; d.getTime() / 1000 <= end; d.setHours(d.getHours() + step)) place(d.getTime() / 1000, hhmm(d));
+    } else if (span <= 10 * 86400) {
+      d.setHours(12, 0, 0, 0);
+      for (; d.getTime() / 1000 <= end; d.setDate(d.getDate() + 1)) {
+        if (d.getTime() / 1000 >= start) place(d.getTime() / 1000, `${DAYS[d.getDay()]} ${d.getDate()}`);
+      }
+    } else {
+      const every = span <= 45 * 86400 ? 7 : 14;
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() + 1);
+      for (; d.getTime() / 1000 <= end; d.setDate(d.getDate() + every)) place(d.getTime() / 1000, `${d.getDate()} ${MONTHS[d.getMonth()]}`);
+    }
+    return `<div class="xax abs">${out.join("")}</div>`;
+  }
+
+  /** "16 Nov", "10–16 Nov", "28 Oct – 3 Nov" */
+  static _period(start, end) {
+    const a = new Date(start * 1000);
+    const b = new Date((end - 1) * 1000);
+    if (sameDay(a, b) || end - start <= 86400) return end - start <= 86400 && !sameDay(a, b) ? `${dayLabel(a)} ${hhmm(a)} – ${dayLabel(b)} ${hhmm(b)}` : dayLabel(b);
+    if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()) return `${a.getDate()}–${b.getDate()} ${MONTHS[b.getMonth()]}`;
+    return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}${a.getFullYear() !== b.getFullYear() ? ` ${b.getFullYear()}` : ""}`;
+  }
+
+  /** Temperature ticks for a chart of `height`: even degrees, at least the canvas's 16–26. */
+  static _tempScale(values, height, floor = 16, ceil = 26) {
+    const seen = values.filter((x) => typeof x === "number");
+    let lo = Math.min(floor, ...seen.map((x) => Math.floor(x / 2) * 2));
+    let hi = Math.max(ceil, ...seen.map((x) => Math.ceil(x / 2) * 2));
+    if (hi - lo > 20) { lo = Math.floor(lo / 4) * 4; hi = Math.ceil(hi / 4) * 4; }
+    const step = hi - lo > 12 ? 4 : 2;
+    const y = (v) => height - ((v - lo) / (hi - lo)) * height;
+    const ticks = [];
+    for (let v = hi; v >= lo; v -= step) ticks.push({ v, y: y(v), top: `${((y(v) / height) * 100).toFixed(2)}%` });
+    return { y, ticks };
+  }
+
+  /** The outside strip's scale: at least −6 to 14, ticks at 12 and 0 as the canvas has them. */
+  static _outScale(values, height) {
+    const seen = values.filter((x) => typeof x === "number");
+    const lo = Math.min(-6, ...seen.map((x) => Math.floor(x / 6) * 6));
+    const hi = Math.max(14, ...seen.map((x) => Math.ceil(x / 6) * 6 + 2));
+    const y = (v) => height - ((v - lo) / (hi - lo)) * height;
+    const top = Math.floor((hi - 2) / 12) * 12 || 12;
+    const ticks = [...new Set([top, 0, lo < -12 ? Math.ceil(lo / 12) * 12 : null])].filter((v) => v !== null && v > lo && v < hi)
+      .map((v) => ({ v, top: `${((y(v) / height) * 100).toFixed(2)}%` }));
+    return { y, ticks };
+  }
+
+  _ylabs(ticks, unit = "°", right = false) {
+    return ticks.map((t) => `<div class="ylab${right ? " r" : ""}" style="top:${t.top}">${t.v < 0 ? "−" : ""}${Math.abs(t.v)}${unit}</div>`).join("");
+  }
+
+  // ---- House · History ----------------------------------------------------------------------------
+
+  _historyToolbar() {
+    const v = this._hv();
+    const ranges = `<div class="seg" role="group" aria-label="Range">${[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]].map(([k, label]) =>
+      `<button class="${v.span === k ? "on" : ""}" aria-pressed="${v.span === k}" data-act="hx-span" data-v="${k}">${label}</button>`).join("")}</div>`;
+    const custom = v.span === "custom"
+      ? `<span class="inpu hx-dates"><input class="inp" type="date" data-hx="from" value="${esc(v.from)}" aria-label="First day"><span class="small">to</span><input class="inp" type="date" data-hx="to" value="${esc(v.to)}" aria-label="Last day"></span>` : "";
+    const check = `<label class="check"><input type="checkbox" data-hx="compare"${v.compare ? " checked" : ""}>Compare with</label>`;
+    const dd = this._dd("hx-cmp", this._compareOptions(), v.cmp, { aria: "Comparison period", right: true, disabled: !v.compare });
+    return this._houseToolbar(`${ranges}${custom}${check}${dd}`);
+  }
+
+  _compareOptions() {
+    const v = this._hv();
+    const word = { "24h": ["Previous 24 h", "Same day last year"], "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"], custom: ["The days before", "Same days last year"] }[v.span];
+    const data = this._hh?.data;
+    if (!data) return [["previous", word[0]], ["last_year", word[1]]];
+    const len = data.end - data.start;
+    return [["previous", `${word[0]} · ${RoomThermostatPage._period(data.start - len, data.start)}`],
+      ["last_year", `${word[1]} · ${RoomThermostatPage._period(data.start - 364 * 86400, data.end - 364 * 86400)}`]];
+  }
+
+  historyTab() {
+    const toolbar = this._historyToolbar();
+    const msg = this._hhMsg();
+    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
+    const hh = this._hh?.key === JSON.stringify(msg) ? this._hh : null;
+    if (!hh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
+    if (hh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(hh.error)}</div></div></main>`;
+    const data = hh.data;
+    const period = RoomThermostatPage._period(data.start, data.end);
+    const colourOf = (i) => HX_COLOURS[i % HX_COLOURS.length];
+    const rooms = data.rooms.map((room, i) => ({ ...room, colour: colourOf(i), off: this._hidden.has(room.id) }));
+    const shown = rooms.filter((room) => !room.off);
+    const temp = RoomThermostatPage._tempScale(shown.flatMap((room) => room.points), 200);
+    const out = RoomThermostatPage._outScale(data.outdoor, 60);
+    const anyReading = rooms.some((room) => room.points.some((p) => p !== null));
+    const chart = `<section><div class="sl">All rooms · ${esc(period)}<span class="est">click a room to hide it</span></div>
+      <div class="band"><div class="chart">
+        <div class="plot" style="height:240px">${this._ylabs(temp.ticks)}
+          <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+            ${temp.ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+            ${shown.map((room) => `<path d="${RoomThermostatPage._path(room.points, temp.y)}" fill="none" stroke="${room.colour}" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>`).join("")}
+          </svg>${anyReading ? "" : `<div class="plot-empty small">Nothing recorded over this range yet.</div>`}</div>
+        <div class="sl" style="margin:14px 0 6px 34px">Outside</div>
+        <div class="plot" style="height:60px">${this._ylabs(out.ticks)}
+          <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="0" x2="1000" y1="${out.y(0).toFixed(1)}" y2="${out.y(0).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+            <path d="${RoomThermostatPage._path(data.outdoor, out.y)}" fill="none" stroke="var(--muted)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
+          </svg>${data.outdoor.some((p) => p !== null) ? "" : `<div class="plot-empty small">${this._house?.outdoor_sensor ? "Nothing recorded outside over this range." : "No outdoor sensor: choose one on Season."}</div>`}</div>
+        ${this._timeAxis(data.start, data.end)}
+      </div>
+      <div class="legend">${rooms.map((room) =>
+        `<button type="button" class="chip${room.off ? " off" : ""}" style="${room.off ? "color:var(--muted);opacity:.7" : ""}" data-act="hx-room" data-v="${esc(room.id)}" aria-pressed="${!room.off}"><i style="background:${room.off ? "var(--disabled)" : room.colour}"></i>${esc(room.name)}</button>`).join("")}</div></div></section>`;
+    return `<main>${toolbar}${chart}${this._perRoom(data, rooms, period)}</main>`;
+  }
+
+  _perRoom(data, rooms, period) {
+    const v = this._hv();
+    const cmp = v.compare && data.compare ? data.compare : null;
+    const t = (x) => (typeof x === "number" ? `${number(x)} °C` : "—");
+    const k = (x) => (typeof x === "number" ? `${number(x)} K` : "—");
+    const h = (x) => (typeof x === "number" ? `${Math.round(x)} h` : "—");
+    const below = (r) => (!r || typeof r.below !== "number" ? "—" : r.below < 0.5 ? "—" : `${Math.round(r.below)} h · ${Math.round(r.below_kh || 0)} Kh`);
+    const was = (text) => (cmp ? `<span class="small was">${esc(text)}</span>` : "");
+    const rows = rooms.map((room) => ({ room, r: data.table.rooms[room.id], c: cmp?.rooms?.[room.id] }))
+      .filter(({ r }) => r && (typeof r.cold === "number" || typeof r.ran === "number"));
+    const label = cmp ? (this._compareOptions().find(([key]) => key === v.cmp)?.[1] || "") : "";
+    const partial = [data.table, cmp].filter(Boolean).find((tb) => tb.source === "days" && Object.values(tb.rooms).some((r) => r.days && r.known < r.days));
+    const partialNote = partial ? (() => {
+      const r = Object.values(partial.rooms).find((x) => x.days && x.known < x.days);
+      return ` Below target is known for ${r.known} of ${r.days} days${partial === cmp ? " in the comparison" : ""}: before Room Thermostat kept its own daily summary, only temperatures and heating hours were recorded for the long term, not targets.`;
+    })() : "";
+    return `<section><div class="sl">Per room · ${esc(period)}${cmp ? `<span class="est">small figures: ${esc(label.replace(/^[^·]*· /, ""))}, ${esc(label.split(" · ")[0].toLowerCase())}</span>` : ""}</div>
+      <div class="band" style="overflow-x:auto">
+        <div class="htable lbl"><span>Room</span><span>Coldest</span><span>Warmest</span><span>Swing</span><span>Heating ran</span><span>Below target</span></div>
+        ${rows.length ? rows.map(({ room, r, c }) => `<div class="htable">
+          <span style="display:flex;align-items:center;gap:8px;min-width:0"><i class="sw box" style="background:${room.colour}"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(room.name)}</span></span>
+          <span>${t(r.cold)}${was(t(c?.cold))}</span>
+          <span>${t(r.warm)}${was(t(c?.warm))}</span>
+          <span>${k(r.swing)}${was(k(c?.swing))}</span>
+          <span>${h(r.ran)}${was(h(c?.ran))}</span>
+          <span>${below(r)}${was(below(c))}</span>
+        </div>`).join("") : `<div class="empty">Nothing recorded over this range yet.</div>`}
+      </div>
+      <div class="small" style="margin-top:8px">Below target counts hours more than 0.3 °C under target while heating was allowed, and how deep: 1 Kh is one degree for one hour. Rooms without a sensor are left out.${esc(partialNote)}</div></section>`;
+  }
+
+  // ---- Room · History -----------------------------------------------------------------------------
+
+  roomHistory() {
+    const room = this._room(this._s.route.id);
+    if (!room) return `<main>${this._missing()}</main>`;
+    const v = this._hv();
+    const rh = this._rh?.key === `${room.id}|${v.rspan}` ? this._rh : null;
+    const period = rh?.data ? RoomThermostatPage._period(rh.data.start, rh.data.end) : "";
+    const toolbar = `<div class="toolbar"><div class="seg" role="group" aria-label="Range">${[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"]].map(([k, label]) =>
+      `<button class="${v.rspan === k ? "on" : ""}" aria-pressed="${v.rspan === k}" data-act="hx-rspan" data-v="${k}">${label}</button>`).join("")}</div><span class="spacer"></span><span class="small">${esc(period)}</span></div>`;
+    if (!rh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
+    if (rh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(rh.error)}</div></div></main>`;
+    const d = rh.data;
+    return `<main>${toolbar}${this._roomKpis(room, d)}${this._roomRates(room, d)}${this._roomChart(room, d)}${this._roomOutside(d)}</main>`;
+  }
+
+  _whenText(ts, d) {
+    if (typeof ts !== "number") return "";
+    const at = new Date(ts * 1000);
+    return d.end - d.start <= 86400 ? `at ${hhmm(at)}` : `${DAYS[at.getDay()]} ${at.getDate()} at ${hhmm(at)}`;
+  }
+
+  _roomKpis(room, d) {
+    const f = d.figures || {};
+    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind !== "ac").map((l) => (l.kind === "floor" ? "Floor" : "Radiators")))];
+    const fromDays = f.source === "days" ? `over ${f.days} days` : "";
+    const cell = (label, value, unit, sub) => `<div class="cell"><span class="lbl">${label}</span><span class="read">${value}${value === "—" ? "" : `<span class="unit">${unit}</span>`}</span><span class="small">${esc(sub)}</span></div>`;
+    return `<section><div class="grid g4">
+      ${cell("Coldest", number(f.cold), "°C", this._whenText(f.cold_at, d) || fromDays)}
+      ${cell("Warmest", number(f.warm), "°C", this._whenText(f.warm_at, d) || fromDays)}
+      ${cell("Heating ran", typeof f.ran === "number" ? String(Math.round(f.ran)) : "—", "h", kinds.join(" and ") || "no heater")}
+      ${cell("AC boost ran", room.allow_ac_heat && typeof d.ac_ran === "number" ? number(d.ac_ran) : "—", "h", room.allow_ac_heat ? "the air conditioner heating" : "not used for heat")}
+    </div></section>`;
+  }
+
+  _roomRates(room, d) {
+    const r = d.rates || {};
+    const sign = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(2).replace(/0$/, "")}`;
+    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind !== "ac").map((l) => (l.kind === "floor" ? "the floor" : "the radiators")))];
+    const heatSub = r.heat ? `while ${kinds.join(" and ") || "the heating"} ${kinds.length > 1 ? "run" : kinds[0] === "the floor" ? "runs" : "run"} · ${r.heat.runs} ${r.heat.runs === 1 ? "run" : "runs"}` : "no heating run of half an hour or more in 7 days";
+    const coolSub = r.cool ? `overnight${typeof r.cool.outside === "number" ? ` at ${number(r.cool.outside, 0)} °C outside` : ""} · ${r.cool.spans} ${r.cool.spans === 1 ? "night" : "nights"}` : "needs a night of two hours or more with nothing heating";
+    const last = r.over?.last;
+    const overSub = last ? `last: heating stopped at ${number(last.from)}, peaked ${number(last.peak)} at ${hhmm(new Date(last.peak_at * 1000))}` : "no heating run has ended in 7 days";
+    const cell = (key, label, value, unit, sub) => `<div class="cell"><span class="lbl ilbl">${label}${this._info(key, HX_INFO[key][0], HX_INFO[key][1])}</span><span class="read">${value}${value === "—" ? "" : `<span class="unit">${unit}</span>`}</span><span class="small">${esc(sub)}</span></div>`;
+    return `<section><div class="sl">How this room heats and cools <span class="est">— 7-day medians</span></div><div class="grid g3">
+      ${cell("heatRate", "Heating rate · typical", r.heat ? sign(r.heat.rate) : "—", "°C/h", heatSub)}
+      ${cell("coolRate", "Cooling rate", r.cool ? sign(r.cool.rate) : "—", "°C/h", coolSub)}
+      ${cell("overshoot", "Overshoot after heating stops", r.over ? sign(r.over.rise) : "—", "°C", overSub)}
+    </div></section>`;
+  }
+
+  _roomChart(room, d) {
+    const temp = RoomThermostatPage._tempScale([...d.temp, ...d.target], 200);
+    const hasHum = Array.isArray(d.humidity);
+    const hy = (h) => 200 - ((h - 20) / 60) * 200;
+    const at = (t) => RoomThermostatPage._at(t, d.start, d.end) * 1000;
+    const hum = hasHum ? RoomThermostatPage._path(d.humidity.map((h) => (typeof h === "number" ? Math.max(20, Math.min(80, h)) : h)), hy) : "";
+    const laneColour = (kind) => (kind === "floor" ? FLOOR : kind === "ac" ? AC : RAD);
+    // Forty-eight blocks whatever the range, as the canvas draws them: filled where it ran.
+    const cells = (spans, dot) => Array.from({ length: 48 }, (_, b) => {
+      const a = d.start + ((d.end - d.start) * b) / 48;
+      const z = d.start + ((d.end - d.start) * (b + 1)) / 48;
+      return `<div${spans.some(([x, y]) => x < z && y > a) ? ` style="${dot}"` : ""}></div>`;
+    }).join("");
+    const lanes = (d.lanes || []).map((l) => {
+      const short = l.kind === "floor" ? "FLR" : l.kind === "ac" ? "AC" : "RAD";
+      const name = l.kind === "floor" ? "Floor" : l.kind === "ac" ? "AC boost" : "Radiators";
+      return { short, name, dot: laneColour(l.kind), html: cells(l.spans, laneColour(l.kind)) };
+    });
+    const humTicks = [80, 60, 40, 20].map((v) => ({ v, top: `${(((80 - v) / 60) * 100).toFixed(2)}%` }));
+    const SEV_WORD = { wet: "Humidity above 70 %", dry: "Humidity below 35 %" };
+    const SUB = {
+      wet: "Moisture condenses on cold walls and windows at this level, and mould can start if it happens most days. Ventilate or run the extractor fan longer.",
+      dry: "Dry air: static, dry eyes and throat. Common in winter when cold outside air is heated.",
+    };
+    const notes = (d.humidity_notes || []).map((n) => {
+      const a = new Date(n.from * 1000);
+      const b = new Date(n.to * 1000);
+      const day = sameDay(a, new Date()) ? "today" : sameDay(a, new Date(Date.now() - 86400000)) ? "yesterday" : `${DAYS[a.getDay()]} ${a.getDate()}`;
+      return `<div class="row tall"><span class="status sev offline">Info</span><div class="grow"><div>${SEV_WORD[n.kind]} for ${esc(durText(Math.round((n.to - n.from) / 60)))}</div><div class="sub">${SUB[n.kind]}</div></div><span class="small">${esc(`${day} ${hhmm(a)}–${hhmm(b)}`)}</span></div>`;
+    }).join("");
+    const nothing = !d.temp.some((x) => x !== null);
+    return `<section><div class="sl"><span class="ilbl">Temperature, humidity and heating${hasHum ? this._info("humBand", HX_INFO.humBand[0], HX_INFO.humBand[1]) : ""}</span></div>
+      <div class="band"><div class="chart">
+        <div class="plot dual">${this._ylabs(temp.ticks)}${hasHum ? this._ylabs(humTicks, "%", true) : ""}
+          <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+            ${(d.heating || []).map(([a, b]) => `<rect x="${at(a).toFixed(1)}" y="0" width="${Math.max(1, at(b) - at(a)).toFixed(1)}" height="200" fill="var(--heat-band)"></rect>`).join("")}
+            ${hasHum ? `<rect x="0" y="${hy(60).toFixed(1)}" width="1000" height="${(hy(40) - hy(60)).toFixed(1)}" fill="var(--hum-band)"></rect>` : ""}
+            ${temp.ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+            ${hasHum ? `<path d="${hum}" fill="none" stroke="var(--c-hum)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>` : ""}
+            <path d="${RoomThermostatPage._path(d.target, temp.y)}" fill="none" stroke="var(--c-set)" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></path>
+            <path d="${RoomThermostatPage._path(d.temp, temp.y)}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"></path>
+          </svg>${nothing ? `<div class="plot-empty small">Nothing recorded over this range yet.</div>` : ""}</div>
+        ${lanes.length ? `<div class="lanes dual">${lanes.map((l) => `<div class="lane"><span class="ln" title="${esc(l.name)}">${l.short}</span><div class="cells">${l.html}</div></div>`).join("")}</div>` : ""}
+        ${this._timeAxis(d.start, d.end).replace('class="xax abs"', 'class="xax abs dual"')}
+      </div>
+      <div class="legend">
+        <span><i class="sw" style="background:var(--accent)"></i>Room °C (left)</span>
+        <span><i class="sw" style="background:var(--c-set)"></i>Target</span>
+        ${hasHum ? `<span><i class="sw" style="background:var(--c-hum)"></i>Humidity % (right)</span><span><i class="sw box edge" style="background:var(--hum-band)"></i>40–60 % humidity</span>` : ""}
+        <span><i class="sw box edge" style="background:var(--heat-band)"></i>Heating on</span>
+        ${lanes.map((l) => `<span><i class="sw box" style="${l.dot}"></i>${esc(l.name)} ran</span>`).join("")}
+      </div>${notes}</div></section>`;
+  }
+
+  _roomOutside(d) {
+    const out = RoomThermostatPage._outScale(d.outdoor, 70);
+    return `<section><div class="sl">Outside</div><div class="band"><div class="chart">
+      <div class="plot" style="height:70px">${this._ylabs(out.ticks)}
+        <svg viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="0" x2="1000" y1="${out.y(0).toFixed(1)}" y2="${out.y(0).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+          <path d="${RoomThermostatPage._path(d.outdoor, out.y)}" fill="none" stroke="var(--muted)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
+        </svg>${d.outdoor.some((p) => p !== null) ? "" : `<div class="plot-empty small">${this._house?.outdoor_sensor ? "Nothing recorded outside over this range." : "No outdoor sensor: choose one on House · Season."}</div>`}</div>
+      ${this._timeAxis(d.start, d.end)}
+    </div></div></section>`;
+  }
+
+  // ---- House · Weather ----------------------------------------------------------------------------
+
+  weatherTab() {
+    const v = this._hv();
+    const toolbar = this._houseToolbar();
+    const wx = this._wx?.span === v.wspan ? this._wx : null;
+    if (!wx) return `<main>${toolbar}<div class="empty">Reading the weather…</div></main>`;
+    if (wx.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(wx.error)}</div></div></main>`;
+    const data = wx.data;
+    return `<main>${toolbar}${this._wxChart(data)}${this._wxStats(data)}${this._wxRooms(data)}${this._wxForecast(data)}</main>`;
+  }
+
+  _wxSourceInfo(data) {
+    const src = data.source || {};
+    const name = src.name || "the weather entity";
+    const label = src.met_no ? "Weather from Met.no" : `Weather from ${name}`;
+    const where = src.met_no ? `the Met.no weather service in Home Assistant (${name})` : `${name} in Home Assistant`;
+    const text = src.entity_id
+      ? `Outside temperature, wind and cloud come from ${where}. ${src.met_no ? "Met.no has no sunshine sensor, so" : "With no sunshine sensor,"} a sunny day means one with little cloud. Home Assistant does not keep wind or cloud in its long-term history, so this module keeps its own summary of each day, from the day it is installed.`
+      : "There is no weather entity in Home Assistant, so there is no wind or cloud to show. Add the Met.no integration to get them.";
+    return { label, text };
+  }
+
+  _wxChart(data) {
+    const v = this._hv();
+    const D = data.days;
+    const N = D.length;
+    const hid = v.wxHidden;
+    const cx = v.wxCross === null || v.wxCross >= N ? N - 1 : v.wxCross;
+    const colX = (i) => ((i + 0.5) / N) * 1000;
+    const pctX = (i) => `${(((i + 0.5) / N) * 100).toFixed(2)}%`;
+    const f1 = (x) => (typeof x === "number" ? `${x < 0 ? "−" : ""}${Math.abs(x).toFixed(1)}` : "—");
+    const lineOf = (vals, y) => {
       const parts = [];
       let open = false;
-      points.forEach((value, index) => {
-        if (value === null || value === undefined) { open = false; return; }
-        parts.push(`${open ? "L" : "M"}${x(index).toFixed(1)},${y(value).toFixed(1)}`);
+      vals.forEach((x, i) => {
+        if (typeof x !== "number") { open = false; return; }
+        parts.push(`${open ? "L" : "M"}${colX(i).toFixed(1)} ${y(x).toFixed(1)}`);
         open = true;
       });
       return parts.join(" ");
     };
-    const spans = [];
-    let from = -1;
-    model.inSeason.forEach((on, index) => {
-      if (on && from < 0) from = index;
-      if ((!on || index === model.count - 1) && from >= 0) {
-        spans.push([from, on ? index : index - 1]);
-        from = -1;
+    const day = (iso) => { const [y, m, dd] = iso.split("-").map(Number); return new Date(y, m - 1, dd); };
+    // Outside
+    const mins = D.map((d) => d.out_min).filter((x) => typeof x === "number");
+    const maxs = D.map((d) => d.out_max).filter((x) => typeof x === "number");
+    const oLo = mins.length ? Math.floor(Math.min(...mins) / 5) * 5 : -5;
+    const oHi = maxs.length ? Math.max(oLo + 5, Math.ceil(Math.max(...maxs) / 5) * 5) : 15;
+    const oy = (x) => 120 - ((x - oLo) / (oHi - oLo)) * 120;
+    const oStep = oHi - oLo > 20 ? 10 : 5;
+    const oTicks = [];
+    for (let t = oLo; t <= oHi; t += oStep) oTicks.push({ v: t, y: oy(t), top: `${((oy(t) / 120) * 100).toFixed(2)}%` });
+    // The coldest-to-warmest band, one closed shape per run of known days.
+    const band = [];
+    let run = [];
+    D.concat([{}]).forEach((d, i) => {
+      if (typeof d.out_min === "number" && typeof d.out_max === "number") { run.push(i); return; }
+      if (run.length) {
+        band.push(`${run.map((k, j) => `${j ? "L" : "M"}${colX(k).toFixed(1)} ${oy(D[k].out_max).toFixed(1)}`).join(" ")} ${run.slice().reverse().map((k) => `L${colX(k).toFixed(1)} ${oy(D[k].out_min).toFixed(1)}`).join(" ")} Z`);
+        run = [];
       }
     });
-    return {
-      top: number(high, 0), bottom: number(low, 0),
-      limitTop: `${((y(model.limit) / height) * 100).toFixed(1)}%`,
-      series: [
-        { label: "Outdoor", colour: "#5A6470", points: data.series.outdoor },
-        { label: `${this._house.damping_hours} h average`, colour: "var(--accent)", points: data.series.damped },
-      ],
-      svg: `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:230px" data-lane="0">
-        ${spans.map(([a, b]) => `<rect x="${x(a).toFixed(1)}" y="0" width="${Math.max(1, x(b) - x(a)).toFixed(1)}" height="${height}" fill="${LANE.season}"></rect>`).join("")}
-        <rect x="0" y="${y(model.limit + model.hysteresis).toFixed(1)}" width="${width}" height="${Math.max(1, y(model.limit) - y(model.limit + model.hysteresis)).toFixed(1)}" fill="${LANE.band}"></rect>
-        <line x1="0" y1="${y(model.limit).toFixed(1)}" x2="${width}" y2="${y(model.limit).toFixed(1)}" stroke="var(--accent-ink)" stroke-width="1" stroke-dasharray="7 6" vector-effect="non-scaling-stroke"></line>
-        <path d="${line(data.series.outdoor)}" fill="none" stroke="#5A6470" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
-        <path d="${line(data.series.damped)}" fill="none" stroke="var(--accent)" stroke-width="3" vector-effect="non-scaling-stroke"></path>
-        <line class="crosshair" data-crosshair y1="0" y2="${height}" visibility="hidden" vector-effect="non-scaling-stroke"></line>
-      </svg>`,
-    };
-  }
-
-  laneTwo(model) {
-    const width = 1000;
-    const height = 170;
-    const shown = model.rooms.filter((room) => !this._hidden.has(room.id));
-    const values = shown.flatMap((room) => [...room.points.filter((value) => value !== null), room.setpoint])
-      .filter((value) => value !== null && value !== undefined);
-    if (!values.length) return { svg: `<p class="small">No room readings over this span.</p>`, top: "—", bottom: "—", series: [] };
-    const low = Math.min(...values) - 0.8;
-    const high = Math.max(...values) + 0.8;
-    const y = (value) => ((high - value) / (high - low)) * height;
-    const x = (index) => (index / Math.max(1, model.count - 1)) * width;
-    // A run of buckets, closed back along the setpoint, so the gap between a
-    // room and what it was asked for is an area rather than a guess.
-    const runs = (flags) => {
-      const out = [];
-      let from = -1;
-      flags.forEach((on, index) => {
-        if (on && from < 0) from = index;
-        if (from >= 0 && (!on || index === flags.length - 1)) {
-          const to = on ? index : index - 1;
-          if (to - from >= 1) out.push([from, to]);
-          from = -1;
-        }
-      });
-      return out;
-    };
-    const area = (room, [from, to]) => {
-      const up = [];
-      for (let i = from; i <= to; i += 1) up.push(`${x(i).toFixed(1)},${y(room.points[i]).toFixed(1)}`);
-      const back = [];
-      for (let i = to; i >= from; i -= 1) back.push(`${x(i).toFixed(1)},${y(room.setpoint).toFixed(1)}`);
-      return [...up, ...back].join(" ");
-    };
-    return {
-      top: number(high, 0), bottom: number(low, 0),
-      series: shown.map((room) => ({ label: room.name, colour: room.colour, points: room.points })),
-      svg: `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="height:170px" data-lane="1">
-        ${shown.filter((room) => room.setpoint !== null).flatMap((room) => [
-          ...runs(room.left).map((run) => `<polygon points="${area(room, run)}" fill="${LANE.deficit}"></polygon>`),
-          ...runs(room.ran).map((run) => `<polygon points="${area(room, run)}" fill="${LANE.ran}"></polygon>`),
-        ]).join("")}
-        ${shown.filter((room) => room.setpoint !== null).map((room) =>
-          `<line x1="0" y1="${y(room.setpoint).toFixed(1)}" x2="${width}" y2="${y(room.setpoint).toFixed(1)}" stroke="${room.colour}" stroke-width="1" stroke-dasharray="3 5" opacity="0.55" vector-effect="non-scaling-stroke"></line>`).join("")}
-        ${shown.map((room) => {
-          const parts = [];
-          let open = false;
-          room.points.forEach((value, index) => {
-            if (value === null || value === undefined) { open = false; return; }
-            parts.push(`${open ? "L" : "M"}${x(index).toFixed(1)},${y(value).toFixed(1)}`);
-            open = true;
-          });
-          return `<path d="${parts.join(" ")}" fill="none" stroke="${room.colour}" stroke-width="2" vector-effect="non-scaling-stroke"></path>`;
-        }).join("")}
-        <line class="crosshair" data-crosshair y1="0" y2="${height}" visibility="hidden" vector-effect="non-scaling-stroke"></line>
-      </svg>`,
-    };
-  }
-
-  /*
-   * Forty-eight blocks per row, whatever the span, and every one of them
-   * drawn. Only marking the blocks where something ran left an empty row that
-   * read as a chart that had failed rather than as a week in which nothing
-   * ran — which, in September, is the answer.
-   */
-  blocksOf(flags, count) {
-    const total = 48;
-    const per = count / total;
-    return Array.from({ length: total }, (_, block) => {
-      let on = false;
-      for (let i = Math.floor(block * per); i < Math.floor((block + 1) * per); i += 1) {
-        if (flags[i]) on = true;
-      }
-      return { x: (block * 20.83).toFixed(1), fill: on ? "#8A4A16" : "#1A1F24" };
+    const lastOut = [...D].reverse().find((d) => typeof d.out === "number");
+    // Heating, cooling below the line
+    const hv = D.map((d) => (typeof d.heat === "number" ? d.heat : 0));
+    const cv = D.map((d) => (typeof d.cool === "number" ? d.cool : 0));
+    const hasCool = cv.some((x) => x > 0);
+    const HH = 110, CH = hasCool ? 36 : 0, TH = HH + CH;
+    const hy = (x) => HH - (x / 24) * HH;
+    const bw = Math.max(2, (1000 / N) * 0.68);
+    const bars = [];
+    D.forEach((d, i) => {
+      const x = (colX(i) - bw / 2).toFixed(1);
+      if (hv[i] > 0) bars.push(`<rect x="${x}" y="${hy(hv[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(HH - hy(hv[i])).toFixed(1)}" fill="${i === cx ? "var(--accent)" : "var(--c-rad)"}"></rect>`);
+      if (cv[i] > 0) bars.push(`<rect x="${x}" y="${HH}" width="${bw.toFixed(1)}" height="${((Math.min(12, cv[i]) / 12) * CH).toFixed(1)}" fill="var(--c-ac)"></rect>`);
     });
-  }
-
-  strips(model) {
-    const share = (hours) => Math.round((hours / Math.max(0.01, model.hours)) * 100);
-    const seasonHours = model.inSeason.filter(Boolean).length * model.perBucket;
-    return [
-      { label: "Heating season", blocks: this.blocksOf(model.inSeason, model.count), share: share(seasonHours) },
-      ...model.rooms.map((room) => ({ label: room.name, blocks: this.blocksOf(room.ran, model.count), share: share(room.ranHours) })),
-    ];
-  }
-
-  stripNote(model) {
-    const each = model.hours / 48;
-    const size = each < 1 ? `One block = ${Math.round(each * 60)} min.` : `One block = ${each.toFixed(1).replace(".0", "")} h.`;
-    const ran = model.rooms.reduce((total, room) => total + room.ranHours, 0);
-    return ran < 1
-      ? `${size} Nothing ran — the season held everything idle.`
-      : `${size} Filled means the room called for heat; the top row is the season itself.`;
-  }
-
-  historyTab() {
-    const ranges = `<div class="seg" role="group" aria-label="Range">${SPANS.map((span) =>
-      `<button data-act="span" data-v="${span}" class="${span === this._s.span ? "on" : ""}" aria-pressed="${span === this._s.span}">${span}</button>`).join("")}</div>`;
-    const toolbar = this._houseToolbar(ranges);
-    if (!this._history || this._history.span !== this._s.span) {
-      return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
-    }
-    const model = this.lanes();
-    const one = this.laneOne(model);
-    const two = this.laneTwo(model);
-    // Kept for the pointer, which reads values out of the same arrays the
-    // paths were drawn from rather than out of the DOM.
-    this._plots = [one.series || [], two.series || []];
-    this._plotWindow = { start: model.data.start, end: model.data.end, count: model.count };
-    const damped = this.dampedNow();
-    const ranHours = model.rooms.reduce((total, room) => total + room.ranHours, 0);
-    const leftHours = model.rooms.reduce((total, room) => total + room.leftHours, 0);
-    const degreeHours = model.rooms.reduce((total, room) => total + room.degreeHours, 0);
-    const inSeasonNow = this.seasonSensor()?.state === "on";
-    const margin = damped === null ? "no reading yet" : `${number(Math.abs(damped - model.limit))} K ${damped > model.limit ? "above" : "below"} the limit`;
-    const house = this._house;
-    const whatIf = this.whatIf(model);
-
-    return `<main>${toolbar}
-      <section><div class="sl">The house · ${esc(this._s.span)}</div><div class="grid g4">
-        <div class="cell"><span class="lbl">Outdoor average now</span><span class="read">${number(damped)}<span class="unit">°C</span></span><span class="small">${margin}</span></div>
-        <div class="cell"><span class="lbl">Season</span><span class="read">${inSeasonNow ? "Heating" : "Out of season"}</span><span class="small">${inSeasonNow ? `leaves above ${number(model.limit + model.hysteresis)} °C` : `returns below ${number(model.limit)} °C`}</span></div>
-        <div class="cell"><span class="lbl">Equipment ran</span><span class="read">${ranHours.toFixed(1)}<span class="unit">h</span></span><span class="small">all rooms, this window</span></div>
-        <div class="cell"><span class="lbl">Off target, left alone</span><span class="read">${leftHours.toFixed(1)}<span class="unit">h</span></span><span class="small">${degreeHours.toFixed(0)} K·h — what the season rule cost</span></div>
-      </div></section>
-
-      <section><div class="sl">Season, rooms and what ran</div>
-      <div class="small lead">Three lanes on one time axis: the weather and the season decision it drives, what each room did about it, and when equipment actually ran. The band is the hysteresis around the heating limit — the average has to cross the whole of it to change the season. Read it downwards: the limit at the top decides everything below it.</div>
-      <div class="band lanes">
-        <div class="lane-cap">1 · The season decision <span class="aside">a change must last ${esc(house.season_dwell_hours)} hours</span></div>
-        <div class="lane"><div class="gutter" style="height:230px"><span style="top:0">${one.top} °C</span><span style="top:${one.limitTop};transform:translateY(-50%);color:var(--accent-ink);font-weight:600">${number(model.limit)}</span><span style="bottom:0">${one.bottom} °C</span></div>
-          <div class="plot">${one.svg}<div class="readout" data-readout="0" hidden></div></div></div>
-        <div class="lane-key">
-          <span><i style="width:14px;height:2px;background:#5A6470"></i>outdoor reading</span>
-          <span><i style="width:14px;height:3px;background:var(--accent)"></i>${esc(house.damping_hours)} h average — the decision follows this</span>
-          <span><i style="width:14px;height:10px;background:${LANE.band}"></i>hysteresis, ${number(model.limit)} to ${number(model.limit + model.hysteresis)}</span>
-          <span><i style="width:14px;height:10px;background:${LANE.season}"></i>season in effect</span>
+    const hTicks = [24, 12, 0].map((t) => ({ v: t, top: `${((hy(t) / TH) * 100).toFixed(2)}%` }));
+    // Inside
+    const targets = (this._rooms || []).map((room) => this.liveOf(room).target).filter((x) => typeof x === "number");
+    const comfort = targets.length ? targets.reduce((a, b) => a + b, 0) / targets.length : 21;
+    const ins = D.map((d) => d.inside).filter((x) => typeof x === "number");
+    const iLo = Math.min(Math.floor(comfort) - 2, ...ins.map(Math.floor));
+    const iHi = Math.max(Math.ceil(comfort) + 2, ...ins.map(Math.ceil));
+    const iy = (x) => 70 - ((x - iLo) / (iHi - iLo)) * 70;
+    const iTicks = [iHi, Math.round((iHi + iLo) / 2), iLo].map((t) => ({ v: t, y: iy(t), top: `${((iy(t) / 70) * 100).toFixed(2)}%` }));
+    const lastIn = [...D].reverse().find((d) => typeof d.inside === "number");
+    // Glyphs and the picked day
+    const glyphs = N <= 30 && !hid.out;
+    const c = D[cx];
+    const roomName = Object.fromEntries((this._rooms || []).map((r) => [r.id, r.name]));
+    const top = Object.entries(c.rooms || {}).filter(([, x]) => typeof x === "number" && x > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const vals = c.known ? [
+      ["Outside", typeof c.out === "number" ? `${f1(c.out)} °C (${f1(c.out_min)} to ${f1(c.out_max)})` : "not recorded"],
+      ["Wind", typeof c.wind === "number" ? `${c.wind.toFixed(0)} m/s${typeof c.gust === "number" ? `, gusts ${c.gust.toFixed(0)}` : ""}` : "not recorded"],
+      ["Cloud", typeof c.cloud === "number" ? `${Math.round(c.cloud)} %${c.cloud < 30 ? " · sunny" : ""}` : "not recorded"],
+      ["Heating", typeof c.heat === "number" ? `${c.heat.toFixed(1)} h` : "—"],
+      ...(c.cool > 0 ? [["Cooling", `${c.cool.toFixed(1)} h`]] : []),
+      ["Inside", typeof c.inside === "number" ? `${c.inside.toFixed(1)} °C` : "—"],
+    ] : [];
+    const pickedDate = `${dayLabel(day(c.date))}${c.today ? " · today so far" : ""}`;
+    const known = D.filter((d) => d.known && !d.today && typeof d.out === "number");
+    const coldest = known.length ? known.reduce((a, b) => (b.out < a.out ? b : a)) : null;
+    const totH = D.reduce((s, d) => s + (typeof d.heat === "number" ? d.heat : 0), 0);
+    const summary = [`${Math.round(totH)} heating hours`,
+      coldest ? `coldest day ${DAYS[day(coldest.date).getDay()]} ${day(coldest.date).getDate()} at ${f1(coldest.out)} °C` : null,
+      ins.length ? `inside held ${Math.min(...ins).toFixed(1)}–${Math.max(...ins).toFixed(1)} °C` : null].filter(Boolean).join(" · ");
+    const every = N === 7 ? 1 : N === 30 ? 5 : 15;
+    const xl = D.map((d, k) => ({ d, k })).filter(({ k }) => (N - 1 - k) % every === 0).map(({ d, k }) => {
+      const dt = day(d.date);
+      return `<span style="left:${pctX(k)}">${N === 7 ? `${DAYS[dt.getDay()]} ${dt.getDate()}` : `${dt.getDate()} ${MONTHS[dt.getMonth()]}`}</span>`;
+    }).join("");
+    const lg = [["out", "Outside", "sw", "background:var(--c-floor)"], ["heat", hasCool ? "Heating / cooling" : "Heating", "sw box", "background:var(--c-rad)"], ["ins", "Inside", "sw", "background:var(--accent)"]]
+      .map(([k, label, swc, sw]) => `<button type="button" class="lg${hid[k] ? " off" : ""}" aria-pressed="${!hid[k]}" data-act="hx-wxs" data-v="${k}"><i class="${swc}" style="${sw}"></i>${label}</button>`).join("");
+    const src = this._wxSourceInfo(data);
+    return `<section><div class="sl">Weather and heating <span class="est">· last ${N} days</span></div>
+      <div class="band">
+        <div class="wx-top"><span class="small">${esc(summary)}</span><span class="spacer"></span>
+          <div class="seg" role="group" aria-label="Range">${[["7d", "7 d"], ["30d", "30 d"], ["90d", "90 d"]].map(([k, label]) =>
+            `<button class="${v.wspan === k ? "on" : ""}" aria-pressed="${v.wspan === k}" data-act="hx-wspan" data-v="${k}">${label}</button>`).join("")}</div></div>
+        <div class="wx-read" aria-live="polite"><span class="wx-d">${esc(pickedDate)}</span>
+          ${c.known ? vals.map(([k, x]) => `<span class="wx-v"><span class="small">${k}</span> <b>${esc(x)}</b></span>`).join("") : `<span class="wx-v small">Nothing recorded this day.</span>`}
+          ${c.known ? `<span class="wx-v small" style="white-space:normal">${esc(top.length ? `Most heating: ${top.map(([id, x]) => `${roomName[id] || id} ${x.toFixed(1)} h`).join(" · ")}` : "No heating this day")}</span>` : ""}</div>
+        <div class="wx-stack">
+          ${hid.out ? "" : `<div class="wx-pt">Outside · °C <span class="small">· line = daily average, band = coldest to warmest</span></div>
+            <div class="wx-p" style="height:120px">${this._ylabs(oTicks, "")}
+              ${lastOut ? `<div class="wx-rl" style="top:${((oy(lastOut.out) / 120) * 100).toFixed(1)}%;color:var(--c-floor)">${f1(lastOut.out)}°</div>` : ""}
+              <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
+                ${oTicks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+                ${oLo < 0 && oHi > 0 ? `<line x1="0" x2="1000" y1="${oy(0).toFixed(1)}" y2="${oy(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : ""}
+                ${band.map((p) => `<path d="${p}" fill="var(--c-floor)" fill-opacity=".16" stroke="none"></path>`).join("")}
+                <path d="${lineOf(D.map((d) => d.out), oy)}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+              </svg></div>
+            ${glyphs ? `<div class="wx-g" aria-hidden="true">${D.map((d, k) => {
+              const sky = typeof d.cloud !== "number" ? "" : d.cloud < 30 ? "wg sun" : d.cloud >= 60 ? "wg cloud" : "";
+              const windy = typeof d.wind === "number" && d.wind >= 7;
+              return sky || windy ? `<span class="wx-gc" style="left:${pctX(k)}">${sky ? `<i class="${sky}"></i>` : ""}${windy ? `<i class="wg wind">≋</i>` : ""}</span>` : "";
+            }).join("")}</div>` : ""}`}
+          ${hid.heat ? "" : `<div class="wx-pt">Heating · hours a day <span class="small">· hours, averaged over rooms</span></div>
+            <div class="wx-p" style="height:${TH}px">${this._ylabs(hTicks, " h").replace(">0 h<", ">0<")}
+              <svg viewBox="0 0 1000 ${TH}" preserveAspectRatio="none" aria-hidden="true">
+                ${[24, 12, 0].map((t) => `<line x1="0" x2="1000" y1="${hy(t).toFixed(1)}" y2="${hy(t).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+                ${bars.join("")}
+                <line x1="0" x2="1000" y1="${HH}" y2="${HH}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+              </svg>${hasCool ? `<div class="wx-cl small" style="top:${HH + 4}px">cooling (AC) below the line</div>` : ""}</div>`}
+          ${hid.ins ? "" : `<div class="wx-pt">Inside · house average · °C <span class="small">· flat = comfort held</span></div>
+            <div class="wx-p" style="height:70px">${this._ylabs(iTicks, "")}
+              ${lastIn ? `<div class="wx-rl" style="top:${((iy(lastIn.inside) / 70) * 100).toFixed(1)}%;color:var(--accent-ink)">${lastIn.inside.toFixed(1)}°</div>` : ""}
+              <svg viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" y="${iy(comfort + 0.5).toFixed(1)}" width="1000" height="${(iy(comfort - 0.5) - iy(comfort + 0.5)).toFixed(1)}" fill="var(--ok)" fill-opacity=".10"></rect>
+                ${iTicks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+                <path d="${lineOf(D.map((d) => d.inside), iy)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+              </svg></div>`}
+          <div class="wx-x" style="left:calc(var(--pl) + (100% - var(--pl) - var(--pr)) * ${((cx + 0.5) / N).toFixed(4)})"></div>
+          <div class="wx-snap">${D.map((d, k) => `<button type="button" aria-label="Show ${esc(dayLabel(day(d.date)))}" data-act="hx-day" data-v="${k}"></button>`).join("")}</div>
         </div>
-        <div class="lane-cap">2 · What the rooms did about it <span class="aside">shading is distance from setpoint</span></div>
-        <div class="lane"><div class="gutter" style="height:170px"><span style="top:0">${two.top} °C</span><span style="bottom:0">${two.bottom} °C</span></div>
-          <div class="plot">${two.svg}<div class="readout" data-readout="1" hidden></div></div></div>
-        <div class="lane-key">
-          <span><i style="width:14px;height:10px;background:${LANE.deficit}"></i>below setpoint, nothing ran</span>
-          <span><i style="width:14px;height:10px;background:${LANE.ran}"></i>below setpoint, equipment ran</span>
-          <span><i style="width:14px;height:0;border-top:1px dashed var(--muted)"></i>setpoint</span>
-        </div>
-        <div class="lane-cap">3 · When it ran <span class="aside">${esc(this.stripNote(model))}</span></div>
-        ${this.strips(model).map((strip) => `<div class="strip"><span class="naming"><b>${esc(strip.label)}</b><small>${strip.share} %</small></span>
-          <span class="plot"><svg viewBox="0 0 1000 16" preserveAspectRatio="none" style="height:16px">${strip.blocks.map((block) =>
-            `<rect x="${block.x}" y="0" width="18" height="16" fill="${block.fill}"></rect>`).join("")}</svg></span></div>`).join("")}
-        <div class="axis-row"><div>${when(model.data.start, this._s.span)}</div><div>${when((model.data.start + model.data.end) / 2, this._s.span)}</div><div>${when(model.data.end, this._s.span)}</div></div>
-        <div class="legend">${model.rooms.map((room) => {
-          const off = this._hidden.has(room.id);
-          return `<button type="button" class="chip${off ? " off" : ""}" data-act="series" data-v="${esc(room.id)}" aria-pressed="${!off}"><i style="background:${room.colour}"></i>${esc(room.name)}</button>`;
-        }).join("")}<span class="small" style="align-self:center">tap a room to hide it</span></div>
-      </div></section>
-
-      <section><div class="sl">Where the limit would sit</div>
-        <div class="small lead">The same window replayed against other heating limits, dwell ignored. Raising the limit buys comfort by running the equipment more; lowering it does the reverse. Pick the row where the cold hours stop bothering you.</div>
-        ${whatIf.length ? `<div class="grid-table what-if">
-          <div class="th">Heating limit</div><div class="th num">In season</div><div class="th num">Would run</div><div class="th num">Cold hours</div><div class="th"></div>
-          ${whatIf.map((row) => `
-            <div class="td mono key" style="${row.current ? "color:var(--accent-ink)" : ""}">${number(row.limit)} °C</div>
-            <div class="td num" data-label="In season">${row.inSeason}</div>
-            <div class="td num" data-label="Would run">${row.run}</div>
-            <div class="td num" data-label="Cold hours">${row.cold}</div>
-            <div class="td quiet verdict">${row.note}</div>`).join("")}
-        </div>` : `<div class="band"><div class="empty">Nothing recorded over this span yet.</div></div>`}
-        <div class="after">Computed from this window only. A limit is a property of the house, not of a week — check it again over 30 and 90 days before you move it on <a href="#house/season" data-act="go" data-v="#house/season">Season</a>.</div>
-      </section>
-
-      ${this.signature(model)}
-
-      <section><div class="sl">Per room · ${esc(this._s.span)}</div>
-        <div class="grid-table rooms-table">
-          <div class="th">Room</div><div class="th num">Ran</div><div class="th num">Coldest</div><div class="th num">Warmest</div><div class="th num">Swing</div><div class="th num">Off target</div>
-          ${model.rooms.map((room) => `
-            <div class="td key">${esc(room.name)}</div>
-            <div class="td num" data-label="Ran">${room.ranHours.toFixed(1)} h</div>
-            <div class="td num" data-label="Coldest">${number(room.low)}</div>
-            <div class="td num" data-label="Warmest">${number(room.high)}</div>
-            <div class="td num" data-label="Swing">${room.low === null ? "—" : number(room.high - room.low)}</div>
-            <div class="td num quiet" data-label="Off target">${room.leftHours.toFixed(1)} h</div>`).join("")}
-        </div>
-        <div class="after">Swing is warmest minus coldest — a wide swing is a room the sensor and the equipment disagree about.</div>
-      </section>
-    </main>`;
-  }
-
-  signature(model) {
-    const days = model.data.daily || [];
-    const limit = model.limit;
-    const measured = model.data.balance_point;
-    const width = 640;
-    const height = 220;
-    const box = { x: [44, 628], y: [6, 186] };
-    const heatDays = days.filter((day) => day.hours > 0.25).length;
-    const note = measured === null || measured === undefined
-      ? `It needs a few weeks of heating weather before it can say anything; ${heatDays} ${heatDays === 1 ? "day" : "days"} with heating in this window.`
-      : `Fitted over ${days.length} days: the balance point lands at ${number(measured)} °C against your limit of ${number(limit)} °C.`;
-    let plot = `<text x="336" y="90" text-anchor="middle" fill="var(--disabled)" font-family="Barlow,sans-serif" font-size="13">not enough heating weather to fit a line</text>`;
-    let top = "—";
-    let mid = "—";
-    let from = "—";
-    let to = "—";
-    if (days.length) {
-      const temps = days.map((day) => day.temp ?? day.outdoor);
-      const lowT = Math.min(...temps) - 1;
-      const highT = Math.max(...temps) + 1;
-      const maxHours = Math.max(4, ...days.map((day) => day.hours)) * 1.2;
-      const sx = (value) => box.x[0] + ((value - lowT) / Math.max(0.5, highT - lowT)) * (box.x[1] - box.x[0]);
-      const sy = (value) => box.y[1] - (value / maxHours) * (box.y[1] - box.y[0]);
-      top = `${maxHours.toFixed(0)} h`;
-      mid = `${(maxHours / 2).toFixed(0)} h`;
-      from = `${number(lowT, 0)} °C`;
-      to = `${number(highT, 0)} °C`;
-      const fit = measured === null || measured === undefined ? "" : (() => {
-        // Only days that used heat are fitted: summer days sit flat on zero
-        // and would bend a line that only means something where heating ran.
-        const used = days.filter((day) => day.hours > 0);
-        const count = used.length;
-        const meanX = used.reduce((total, day) => total + (day.temp ?? day.outdoor), 0) / count;
-        const meanY = used.reduce((total, day) => total + day.hours, 0) / count;
-        const covariance = used.reduce((total, day) => total + ((day.temp ?? day.outdoor) - meanX) * (day.hours - meanY), 0);
-        const variance = used.reduce((total, day) => total + ((day.temp ?? day.outdoor) - meanX) ** 2, 0);
-        const slope = variance ? covariance / variance : 0;
-        const at = (value) => Math.max(0, meanY + slope * (value - meanX));
-        return `<line x1="${sx(lowT).toFixed(1)}" y1="${sy(at(lowT)).toFixed(1)}" x2="${sx(highT).toFixed(1)}" y2="${sy(at(highT)).toFixed(1)}" stroke="var(--accent-ink)" stroke-width="1.5" stroke-dasharray="6 5"></line>
-          <line x1="${sx(measured).toFixed(1)}" y1="6" x2="${sx(measured).toFixed(1)}" y2="186" stroke="var(--accent)" stroke-width="1"></line>`;
-      })();
-      plot = `${fit}${days.map((day) => `<circle cx="${sx(day.temp ?? day.outdoor).toFixed(1)}" cy="${sy(day.hours).toFixed(1)}" r="4" fill="var(--accent)"></circle>`).join("")}`;
-    }
-    return `<section><div class="sl">Energy signature</div>
-      <div class="small lead">One dot per day: hours of heating against that day's mean outdoor temperature. Where the line reaches zero is this house's balance point — the outdoor temperature above which it holds itself, which is what the heating limit of ${number(limit)} °C is meant to be and is currently a figure out of a book.</div>
-      <div class="signature-split">
-        <div class="signature-plot"><div class="holder">
-          <div class="ytick" style="top:2.7%">${top}</div><div class="ytick" style="top:43.6%">${mid}</div><div class="ytick" style="top:84.5%">0</div>
-          <svg viewBox="0 0 ${width} ${height}" style="display:block;width:100%;height:auto">
-            <line x1="44" y1="6" x2="44" y2="186" stroke="var(--line)" stroke-width="1"></line>
-            <line x1="44" y1="186" x2="628" y2="186" stroke="var(--line)" stroke-width="1"></line>
-            ${plot}
-          </svg>
-          <div class="xrow"><div>${from}</div><div>mean outdoor temperature</div><div>${to}</div></div>
-        </div></div>
-        <div class="signature-note">${note} Until the fit is stable the limit stays the figure you typed on <a href="#house/season" data-act="go" data-v="#house/season">Season</a>.</div>
+        <div class="wx-xax">${xl}</div>
+        ${glyphs ? `<div class="wx-gk small"><span><i class="wg sun"></i>sunny (little cloud)</span><span><i class="wg cloud"></i>cloudy</span><span><i class="wg wind">≋</i>windy</span><span class="ilbl">${esc(src.label)}${this._info("wxSource", src.label, src.text)}</span></div>` : ""}
+        <div class="legend"><span class="small">Show:</span>${lg}<span class="small">Tap a day to read it.</span></div>
       </div></section>`;
   }
 
-  /**
-   * A crosshair and the readings under it. A chart you cannot interrogate is
-   * one you look at once.
-   */
-  _crossAt(e) {
-    const svg = e.target.closest?.("svg[data-lane]");
-    if (!svg || !this._plotWindow) return;
-    const box = svg.getBoundingClientRect();
-    this._crossShow(Number(svg.dataset.lane), (e.clientX - box.left) / box.width);
+  _wxStats(data) {
+    const e = data.effects || {};
+    const enough = typeof e.per_degree === "number";
+    const lacking = `needs ${e.needed} heating days, has ${e.heating_days}`;
+    const pct = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x)} %`;
+    const group = (g, word, others) => (g && typeof g.pct === "number" ? null : g ? `needs 3 ${word} and 3 ${others} heating days, has ${g.days} and ${g.others}` : lacking);
+    const limit = number(this._house?.heat_limit);
+    const stats = [
+      { key: "wxsCold", label: "Each 1 °C colder", value: enough ? `+${e.per_degree.toFixed(1)} h a day` : "—", sub: enough ? "of heating, per room on average" : lacking, n: enough ? `based on ${e.heating_days} heating days` : "",
+        info: "Compare a 5 °C day with a 4 °C day: the 4 °C day needed about this much more heating. It is the clearest single number for how well the house keeps heat. If it falls after an improvement, such as a new door seal, the house got better." },
+      { key: "wxsWind", label: "Windy days", value: e.windy && typeof e.windy.pct === "number" ? pct(e.windy.pct) : "—", sub: group(e.windy, "windy", "calm") || "more heating than a calm day at the same temperature", n: e.windy && typeof e.windy.pct === "number" ? `based on ${e.windy.days} windy and ${e.windy.others} calm days` : "",
+        info: "Days with an average wind of 7 m/s or more, compared with calm days that had the same outside temperature. Wind pushes cold air through gaps, such as around a door." },
+      { key: "wxsSun", label: "Sunny days", value: e.sunny && typeof e.sunny.pct === "number" ? pct(e.sunny.pct) : "—", sub: group(e.sunny, "sunny", "cloudy") || "less heating than a cloudy day at the same temperature", n: e.sunny && typeof e.sunny.pct === "number" ? `based on ${e.sunny.days} sunny and ${e.sunny.others} cloudy days` : "",
+        info: "Met.no reports cloud cover, not sunshine, so a \"sunny\" day here is one with less than 30 % cloud. Sun through the windows warms the rooms for free." },
+      { key: "wxsStart", label: "Heating starts below", value: typeof e.starts_below === "number" ? `about ${number(e.starts_below)} °C` : "—", sub: typeof e.starts_below === "number" ? "outside, as a daily average" : lacking, n: enough ? `based on ${e.heating_days} heating days` : "", link: true,
+        info: `On days warmer than this the rooms needed no heating at all. The heating season setting (${limit} °C now) decides when heating is allowed; the Season tab shows whether it is worth changing.` },
+    ];
+    // A windy or sunny figure that says "more" for a negative number would read backwards.
+    if (e.windy && e.windy.pct < 0) stats[1].sub = "less heating than a calm day at the same temperature";
+    if (e.sunny && e.sunny.pct > 0) stats[2].sub = "more heating than a cloudy day at the same temperature";
+    return `<section><div class="sl">What the weather does to your house <span class="est">· worked out from the days above</span></div>
+      <div class="grid g4">${stats.map((s) => `<div class="cell"><span class="lbl ilbl">${s.label}${this._info(s.key, s.label, s.info)}</span>
+        <span class="read">${esc(s.value)}</span><span class="small">${esc(s.sub)}</span>
+        ${s.link ? `<button class="lnk" data-act="go" data-v="#house/season">See Season</button>` : ""}<span class="small wx-n">${esc(s.n)}</span></div>`).join("")}</div></section>`;
   }
 
-  _crossShow(lane, fraction) {
-    const svg = this._root.querySelector(`svg[data-lane="${lane}"]`);
-    const w = this._plotWindow;
-    if (!svg || !w) { this._cross = null; return; }
-    const readout = this._root.querySelector(`[data-readout="${lane}"]`);
-    const line = svg.querySelector("[data-crosshair]");
-    const index = Math.round(fraction * (w.count - 1));
-    if (!Number.isFinite(index) || index < 0 || index >= w.count) { this._crossHide(); return; }
-    this._cross = { lane, fraction };
-    const at = (index / Math.max(1, w.count - 1)) * 1000;
-    line?.setAttribute("x1", at.toFixed(1));
-    line?.setAttribute("x2", at.toFixed(1));
-    line?.setAttribute("visibility", "visible");
-    const moment = w.start + ((w.end - w.start) * index) / Math.max(1, w.count - 1);
-    const rows = ((this._plots || [])[lane] || []).map((one) => ({ one, value: one.points[index] }))
-      .filter((row) => row.value !== null && row.value !== undefined);
-    if (!readout) return;
-    readout.innerHTML = `<p class="when">${momentLabel(moment)}</p>${rows.length ? rows.map((row) =>
-      `<p><span class="swatch" style="background:${row.one.colour}"></span>${esc(row.one.label)}<strong>${number(row.value)} °C</strong></p>`).join("")
-      : `<p class="small">Nothing recorded here.</p>`}`;
-    // Inside the plot: a readout that follows the pointer off the right edge widens the page.
-    const side = fraction > 0.5 ? "left" : "right";
-    readout.dataset.side = side;
-    readout.style.left = side === "right" ? `${(fraction * 100).toFixed(2)}%` : "auto";
-    readout.style.right = side === "left" ? `${(100 - fraction * 100).toFixed(2)}%` : "auto";
-    readout.hidden = false;
+  _wxRooms(data) {
+    const ranked = (data.rooms || []).filter((r) => typeof r.per_degree === "number" && r.per_degree > 0);
+    const most = Math.max(0.01, ...ranked.map((r) => r.per_degree));
+    const rows = ranked.length ? ranked.map((r, i) => `<div class="rk"><span class="rk-l">${esc(r.name)}</span>
+        <div class="hb-t"><div class="hb-f${i === 0 && ranked.length > 1 ? " hot" : ""}" style="width:${Math.round((r.per_degree / most) * 100)}%"></div></div>
+        <span class="rk-v"><b>+${r.per_degree.toFixed(2)} h per °C</b> <span class="small">${typeof r.windy === "number" ? `${r.windy >= 0 ? "+" : "−"}${Math.abs(r.windy)} % on windy days` : ""}</span></span></div>`).join("")
+      : `<div class="small">Each room needs 10 days with heating in this range before it can be ranked${(data.rooms || []).length ? `; the most so far is ${Math.max(...data.rooms.map((r) => r.heating_days))}` : ""}. Try 90 d.</div>`;
+    return `<section><div class="sl ilbl">Rooms that feel the cold most <span class="est">· extra heating for each 1 °C colder outside</span>${this._info("wxRooms", HX_INFO.wxRooms[0], HX_INFO.wxRooms[1])}</div>
+      <div class="band"><div class="chart">${rows}
+        <div class="small" style="margin-top:10px">Longer bar = the room needs much more heat when it gets colder: it loses heat fastest.</div></div></div></section>`;
   }
 
-  _crossHide() {
-    this._cross = null;
-    for (const line of this._root.querySelectorAll("[data-crosshair]")) line.setAttribute("visibility", "hidden");
-    for (const readout of this._root.querySelectorAll("[data-readout]")) readout.hidden = true;
+  _wxForecast(data) {
+    const f = data.forecast;
+    let chart = `<div class="small">No forecast to show: ${data.source?.entity_id ? "the weather entity gave none." : "there is no weather entity."}</div>`;
+    if (Array.isArray(f) && f.length > 1) {
+      const t0 = f[0].t;
+      const t1 = f[f.length - 1].t;
+      const temps = f.map((p) => p.temp);
+      const lo = Math.min(-10, Math.floor(Math.min(...temps) / 10) * 10);
+      const hi = Math.max(10, Math.ceil(Math.max(...temps) / 10) * 10);
+      const fy = (x) => 90 - ((x - lo) / (hi - lo)) * 90;
+      const fx = (t) => ((t - t0) / Math.max(1, t1 - t0)) * 1000;
+      const ticks = [];
+      for (let x = hi; x >= lo; x -= 10) ticks.push({ v: x, y: fy(x), top: `${((fy(x) / 90) * 100).toFixed(2)}%` });
+      const minP = f.reduce((a, b) => (b.temp < a.temp ? b : a));
+      const minAt = new Date(minP.t * 1000);
+      const hour = minAt.getHours();
+      const part = hour < 6 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+      const xl = [];
+      const d = new Date(t0 * 1000);
+      d.setMinutes(0, 0, 0);
+      d.setHours(d.getHours() < 12 ? 12 : 24);
+      for (; d.getTime() / 1000 < t1; d.setHours(d.getHours() + 12)) {
+        const left = fx(d.getTime() / 1000) / 10;
+        if (left > 8 && left < 92) xl.push(`<span style="left:${left.toFixed(2)}%">${DAYS[d.getDay()]} ${hhmm(d)}</span>`);
+      }
+      chart = `<div class="wx-pt" style="margin-left:0">Next ${Math.round((t1 - t0) / 3600)} h · outside, as forecast (dashed)</div>
+        <div class="wx-p" style="height:90px">${this._ylabs(ticks)}
+          <svg viewBox="0 0 1000 90" preserveAspectRatio="none" aria-hidden="true">
+            ${ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+            <path d="${f.map((p, k) => `${k ? "L" : "M"}${fx(p.t).toFixed(1)} ${fy(p.temp).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></path>
+          </svg>
+          <div class="wx-fl small" style="left:${(fx(minP.t) / 10).toFixed(1)}%;${fx(minP.t) > 700 ? "transform:translate(-100%,-120%);" : fx(minP.t) < 300 ? "transform:translate(0,-120%);" : ""}top:${((fy(minP.temp) / 90) * 100).toFixed(1)}%">${minP.temp < 0 ? "−" : ""}${Math.abs(minP.temp).toFixed(1)}° ${DAYS[minAt.getDay()]} ${part}</div></div>
+        <div class="wx-xax" style="margin-left:34px"><span style="left:0;transform:none">now</span>${xl.join("")}</div>`;
+    }
+    const recs = [
+      ["How much heating tomorrow will need", "Predicted from the forecast and how this house reacted to similar days.", "Room Thermostat"],
+      ["When to start warming a heated floor", "A floor needs hours to warm up, so on a cold morning it starts earlier.", "Underfloor heating"],
+      ["Boiler flow for a cold, windy night", "So radiators do not warm too slowly when it turns cold.", "Boiler"],
+    ];
+    return `<section><div class="sl ilbl">Coming later: forecast <span class="status sev offline">Preview</span>${this._info("wxForecast", HX_INFO.wxForecast[0], HX_INFO.wxForecast[1])}</div>
+      <div class="band wx-later">
+        <div class="row tall"><div class="grow"><div>Needs about one heating season of data</div><div class="sub">Then the next 48 hours are predicted from the Met.no forecast. Suggestions come first; nothing changes automatically unless you turn it on. The same prediction feeds Boiler (flow temperature) and Underfloor heating (when to start warming the floor).</div></div></div>
+        <div class="chart">${chart}</div>
+        ${recs.map(([title, sub, to]) => `<div class="row tall"><span class="status sev offline">Preview</span><div class="grow"><div>${title}</div><div class="sub">${sub}</div></div><span class="small">${to}</span></div>`).join("")}
+      </div></section>`;
   }
+
 }
 
 /*

@@ -293,10 +293,134 @@ function history(span) {
   };
 }
 
+/*
+ * 0.22's history and weather answers. Shapes as history_ws.py sends them; the
+ * numbers are made up here, in the preview, and nowhere else. Utility Room
+ * has no readings at all, so "rooms without a sensor are left out" is drawn.
+ */
+const SECONDS = { "24h": 86400, "7d": 604800, "30d": 2592000 };
+const COUNT = { "24h": 96, "7d": 168, "30d": 120 };
+const MEANS = { "living-room": 21.4, bedroom: 19.8, office: 22.1, hall: 18.6, utility: null };
+const roomWave = (mean, i, count, days, k) =>
+  mean === null ? null : mean - 0.9 * Math.cos((i / count) * days * 2 * Math.PI + k) + Math.sin(i * (0.7 + k * 0.13)) * 0.12;
+
+function houseHistory(message) {
+  const end = message.span === "custom" ? message.end : Date.now() / 1000;
+  const start = message.span === "custom" ? message.start : end - SECONDS[message.span];
+  const count = COUNT[message.span] || 120;
+  const days = (end - start) / 86400;
+  const rooms = ROOMS.map((room, k) => ({
+    id: room.id, name: room.name,
+    points: Array.from({ length: count }, (_, i) => roomWave(MEANS[room.id], i, count, days, k)),
+  }));
+  const figures = (shift, scale) => Object.fromEntries(rooms.map((room, k) => {
+    const seen = room.points.filter((p) => p !== null);
+    if (!seen.length) return [room.id, { cold: null, warm: null, swing: null, ran: null, below: null, below_kh: null }];
+    const cold = Math.min(...seen) - shift, warm = Math.max(...seen) + shift / 2;
+    const ran = [9.5, 11.2, 6.1, 7.4, 0][k] * days * scale;
+    const below = [0.8, 2.1, 0.3, 1.4, 0][k] * days * scale;
+    return [room.id, { cold, warm, swing: warm - cold, ran, cooled: 0, below, below_kh: below * 0.45, days: null, known: null }];
+  }));
+  return {
+    start, end, buckets: count,
+    outdoor: Array.from({ length: count }, (_, i) => 3 - 4 * Math.cos((i / count) * days * 2 * Math.PI) - (i / count) * 2),
+    rooms,
+    table: { source: "states", rooms: figures(0, 1) },
+    compare: message.compare ? {
+      kind: message.compare, start: start - (end - start), end: start,
+      source: "days", rooms: Object.fromEntries(Object.entries(figures(0.6, 1.12)).map(([id, r]) =>
+        [id, { ...r, below: r.below === null ? null : r.below * 2.4, below_kh: r.below_kh === null ? null : r.below_kh * 2.2, days: Math.round(days), known: Math.round(days) }])),
+    } : null,
+  };
+}
+
+function roomHistory(message) {
+  const end = Date.now() / 1000;
+  const start = end - SECONDS[message.span];
+  const count = COUNT[message.span];
+  const days = (end - start) / 86400;
+  const room = ROOMS.find((r) => r.id === message.room_id) || ROOMS[0];
+  const k = ROOMS.indexOf(room);
+  const mean = MEANS[room.id] ?? 20;
+  const temp = Array.from({ length: count }, (_, i) => roomWave(mean, i, count, days, k));
+  const target = Array.from({ length: count }, (_, i) => {
+    const h = (((i / count) * days * 24) + new Date(start * 1000).getHours()) % 24;
+    return h < 6.5 || h >= 22.5 ? mean - 1 : mean + 0.4;
+  });
+  const heatingFlags = temp.map((t, i) => t < target[i] - 0.1);
+  const spans = (flags) => {
+    const out = [];
+    let from = null;
+    flags.concat([false]).forEach((on, i) => {
+      if (on && from === null) from = i;
+      if (!on && from !== null) { out.push([start + (from / count) * (end - start), start + (i / count) * (end - start)]); from = null; }
+    });
+    return out;
+  };
+  const floor = room.heaters.some((h) => h.includes("under_floor"));
+  const lanes = [{ kind: floor ? "floor" : "radiator", spans: spans(heatingFlags) }];
+  if (room.allow_ac_heat && room.cooler) lanes.push({ kind: "ac", spans: spans(temp.map((t, i) => t < target[i] - 1)) });
+  const coldI = temp.indexOf(Math.min(...temp)), warmI = temp.indexOf(Math.max(...temp));
+  const at = (i) => start + (i / count) * (end - start);
+  const ran = heatingFlags.filter(Boolean).length * (end - start) / count / 3600;
+  return {
+    start, end, buckets: count, temp, target,
+    humidity: room.humidity_sensor ? Array.from({ length: count }, (_, i) => 50 + 22 * Math.max(0, Math.sin((i / count) * days * 2 * Math.PI * 1.0 - 2.2)) - 4 * Math.cos(i * 0.3)) : null,
+    outdoor: Array.from({ length: count }, (_, i) => 3 - 4 * Math.cos((i / count) * days * 2 * Math.PI)),
+    heating: spans(heatingFlags), lanes,
+    figures: { cold: temp[coldI], cold_at: at(coldI), warm: temp[warmI], warm_at: at(warmI), ran, source: "states" },
+    ac_ran: room.allow_ac_heat ? 1.2 * days : null,
+    rates: room.id === "utility" ? { heat: null, cool: null, over: null } : {
+      heat: { rate: floor ? 0.35 : 0.9, runs: 11 },
+      cool: { rate: -0.3, spans: 6, outside: 4 },
+      over: { rise: floor ? 0.6 : 0.2, count: 9, last: { from: mean + 0.1, peak: mean + (floor ? 0.7 : 0.3), peak_at: end - 9 * 3600, stopped_at: end - 12 * 3600 } },
+    },
+    humidity_notes: room.id === "living-room" ? [] : room.humidity_sensor ? [{ kind: "wet", from: end - 20 * 3600, to: end - 16.7 * 3600 }] : [],
+  };
+}
+
+function weatherDays(message) {
+  const n = { "7d": 7, "30d": 30, "90d": 90 }[message.span];
+  const today = new Date();
+  const days = Array.from({ length: n }, (_, j) => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - j));
+    const back = n - 1 - j;
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (back === 40 || back === 41) return { date: iso, known: false };
+    const out = 3.6 + 12 * Math.pow(back / 89, 1.1) + Math.sin(back * 1.31) * 1.7 - ([12, 13, 14].includes(back) ? 5 : 0);
+    const cloud = [5, 6].includes(back) ? 10 : Math.round(62 + Math.sin(back * 1.07) * 28);
+    const wind = [12, 13, 14].includes(back) ? 10.5 : 2.6 + Math.abs(Math.sin(back * 0.83)) * 3.6;
+    let heat = Math.max(0, 1.45 * (14.4 - out)) * (wind >= 7 ? 1.18 : 1) * (cloud < 30 ? 0.88 : 1);
+    heat = Math.min(24, heat) * (back === 0 ? 0.55 : 1);
+    const old = back > 60;
+    return {
+      date: iso, known: true, today: back === 0, source: old ? "statistics" : "states",
+      out, out_min: out - 2.8, out_max: out + 2.4, wind: old ? null : wind, gust: old ? null : wind * 1.6, cloud: old ? null : cloud,
+      heat, cool: out > 19.5 ? (out - 19.5) * 2 : 0, inside: 21 + Math.sin(back * 0.9) * 0.15,
+      rooms: Object.fromEntries(ROOMS.filter((r) => MEANS[r.id] !== null).map((r, k) => [r.id, heat * [1.08, 1.0, 0.9, 1.35][k]])),
+    };
+  });
+  const enough = n >= 30;
+  const t0 = Math.ceil(Date.now() / 3600000) * 3600;
+  return {
+    days,
+    effects: enough ? { heating_days: n === 30 ? 29 : 61, needed: 10, per_degree: 1.45, starts_below: 14.4, windy: { pct: 18, days: 3, others: 26 }, sunny: { pct: -12, days: 2, others: 27 } }
+      : { heating_days: 6, needed: 10, per_degree: null, starts_below: null, windy: null, sunny: null },
+    rooms: enough ? [["hall", 0.12, 31, 29], ["bedroom", 0.09, 12, 29], ["living-room", 0.08, 9, 29], ["office", 0.05, 6, 29]]
+      .map(([id, per, windy, hd]) => ({ id, name: ROOMS.find((r) => r.id === id).name, per_degree: per, windy, heating_days: hd }))
+      : ROOMS.filter((r) => MEANS[r.id] !== null).map((r) => ({ id: r.id, name: r.name, per_degree: null, windy: null, heating_days: 6 })),
+    source: { entity_id: "weather.forecast_home", outdoor: HOUSE.outdoor_sensor, name: "Forecast Home", met_no: true },
+    forecast: Array.from({ length: 49 }, (_, k) => ({ t: t0 + k * 3600, temp: 4.2 - 7.5 * Math.sin(Math.min(1, k / 30) * Math.PI / 2) + Math.sin(k * 0.26) * 1.2 })),
+  };
+}
+
 // What a save sends back, so the page is answered as Home Assistant would.
 const answer = (message) => {
   if (message.type === "room_thermostat/rooms/list") return { rooms: ROOMS, house: HOUSE };
   if (message.type === "room_thermostat/history") return history(message.span);
+  if (message.type === "room_thermostat/house_history") return houseHistory(message);
+  if (message.type === "room_thermostat/room_history") return roomHistory(message);
+  if (message.type === "room_thermostat/weather") return weatherDays(message);
   if (message.type === "room_thermostat/rooms/update") {
     const sch = message.room.schedule;
     const why = sch && scheduleProblem(sch);

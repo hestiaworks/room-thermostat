@@ -46,6 +46,39 @@ def bucket(
     return [sums[i] / counts[i] if counts[i] else None for i in range(count)]
 
 
+def step_bucket(
+    points: list[tuple[float, float | None]], start: float, end: float, count: int
+) -> list[float | None]:
+    """Like bucket, for a state that holds until it changes.
+
+    A radiator switched on at nine and off at two has two recorded points; a
+    plain mean of the points that fall in each bucket would leave the hours
+    between empty. Here each value fills the time until the next one, and a
+    bucket is the time-weighted mean of what held during it. A value of None
+    (unavailable) holds nothing.
+    """
+    if count <= 0 or end <= start:
+        return []
+    width = (end - start) / count
+    sums = [0.0] * count
+    held = [0.0] * count
+    ordered = sorted(points, key=lambda p: p[0])
+    for i, (when, value) in enumerate(ordered):
+        until = ordered[i + 1][0] if i + 1 < len(ordered) else end
+        a, b = max(when, start), min(until, end)
+        if value is None or b <= a:
+            continue
+        first = min(int((a - start) / width), count - 1)
+        last = min(int((b - start) / width), count - 1)
+        for index in range(first, last + 1):
+            lo = max(a, start + index * width)
+            hi = min(b, start + (index + 1) * width)
+            if hi > lo:
+                sums[index] += value * (hi - lo)
+                held[index] += hi - lo
+    return [sums[i] / held[i] if held[i] else None for i in range(count)]
+
+
 def spans_of(
     points: list[tuple[float, float]], start: float, end: float
 ) -> list[tuple[float, float]]:
@@ -236,3 +269,93 @@ async def async_series(
         # No recorder running. The thermostat works without one; the history
         # simply has nothing behind it.
         return {entity_id: [] for entity_id in entity_ids}
+
+
+# ---- whole states, attributes and all, for the 0.22 history and weather screens -----------------
+
+
+def keep_seconds(hass) -> float:
+    """How far back the recorder still has exact states: its purge_keep_days."""
+    try:
+        from homeassistant.components.recorder import get_instance
+
+        return float(get_instance(hass).keep_days) * 86_400.0
+    except (ImportError, KeyError, RuntimeError, AttributeError, TypeError, ValueError):
+        return 10 * 86_400.0
+
+
+async def async_states(
+    hass, entity_ids: list[str], start: float, end: float
+) -> dict[str, list[tuple[float, str, dict[str, Any]]]]:
+    """Every recorded state of each entity in the window, with its attributes.
+
+    A climate entity keeps what the room read, what it was asked for and what
+    it was doing all in attributes, so the minimal answer the charts above use
+    is not enough here. The state in force at the start comes too: a reading
+    that did not change all afternoon was still the reading.
+    """
+    wanted = [entity_id for entity_id in dict.fromkeys(entity_ids) if entity_id]
+    if not wanted:
+        return {}
+    try:
+        from homeassistant.components.recorder import get_instance, history
+    except ImportError:
+        return {entity_id: [] for entity_id in wanted}
+    begin = datetime.fromtimestamp(start, timezone.utc)
+    finish = datetime.fromtimestamp(end, timezone.utc)
+
+    def _read() -> dict[str, list[tuple[float, str, dict[str, Any]]]]:
+        raw = history.get_significant_states(
+            hass, begin, finish, wanted,
+            include_start_time_state=True, significant_changes_only=False, minimal_response=False,
+        )
+        return {
+            entity_id: [
+                (state.last_updated_timestamp, state.state, dict(state.attributes or {}))
+                for state in raw.get(entity_id, [])
+            ]
+            for entity_id in wanted
+        }
+
+    try:
+        return await get_instance(hass).async_add_executor_job(_read)
+    except (KeyError, RuntimeError):
+        return {entity_id: [] for entity_id in wanted}
+
+
+async def async_statistics(
+    hass, statistic_ids: list[str], start: float, end: float
+) -> dict[str, list[dict[str, Any]]]:
+    """Hourly mean, min and max of each entity, from the long-term statistics, which are kept for ever."""
+    wanted = {statistic_id for statistic_id in statistic_ids if statistic_id}
+    if not wanted:
+        return {}
+    try:
+        from homeassistant.components.recorder import get_instance, statistics
+    except ImportError:
+        return {}
+    begin = datetime.fromtimestamp(start, timezone.utc)
+    finish = datetime.fromtimestamp(end, timezone.utc)
+
+    def _read() -> dict[str, list[dict[str, Any]]]:
+        raw = statistics.statistics_during_period(
+            hass, begin, finish, wanted, "hour", None, {"mean", "min", "max"}
+        )
+        return {key: list(rows) for key, rows in raw.items()}
+
+    try:
+        return await get_instance(hass).async_add_executor_job(_read)
+    except (KeyError, RuntimeError):
+        return {}
+
+
+def weather_entity(hass, outdoor: str | None) -> str | None:
+    """Where wind and cloud come from: the outdoor source if it is a weather
+    entity, otherwise a Met.no one, otherwise any weather entity at all."""
+    if outdoor and outdoor.startswith("weather."):
+        return outdoor
+    found = sorted(hass.states.async_all("weather"), key=lambda state: state.entity_id)
+    for state in found:
+        if "met.no" in str(state.attributes.get("attribution", "")).lower():
+            return state.entity_id
+    return found[0].entity_id if found else None
