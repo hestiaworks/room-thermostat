@@ -210,3 +210,25 @@ def test_a_state_that_is_not_a_number_is_nothing():
 
     assert reading_of(_State("sensor.outdoor", "unavailable")) is None
     assert reading_of(_State("weather.home", "cloudy")) is None
+
+
+# --- a state that holds until it changes ----------------------------------
+
+
+def test_a_held_state_fills_every_bucket_until_it_changes():
+    """A radiator on at 1 and off at 7: two points, six buckets of on."""
+    from custom_components.room_thermostat.history import step_bucket
+
+    assert step_bucket([(1.0, 1.0), (7.0, 0.0)], 0.0, 10.0, 10) == [None, 1, 1, 1, 1, 1, 1, 0, 0, 0]
+
+
+def test_a_held_state_is_weighted_by_how_long_it_held_in_the_bucket():
+    from custom_components.room_thermostat.history import step_bucket
+
+    assert step_bucket([(-5.0, 20.0), (5.0, 22.0)], 0.0, 10.0, 1) == [21.0]
+
+
+def test_an_unavailable_state_holds_nothing():
+    from custom_components.room_thermostat.history import step_bucket
+
+    assert step_bucket([(0.0, 1.0), (5.0, None)], 0.0, 10.0, 2) == [1.0, None]

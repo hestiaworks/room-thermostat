@@ -21,8 +21,9 @@ from .const import (
     ENTRY_ROOM,
 )
 from .migration import async_migrate
-from . import websocket
+from . import history_ws, websocket
 from .boiler_link import BoilerLink
+from .days import DayLog
 from .floor_link import FloorLink
 from .house_mode import away_is_over
 from .link_services import async_register_link_services
@@ -58,6 +59,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await store.async_load()
         hass.data[DOMAIN]["store"] = store
         websocket.async_register(hass)
+        history_ws.async_register(hass)
+        days = DayLog(hass, store)
+        hass.data[DOMAIN]["days"] = days
+        await days.async_start()
+        entry.async_on_unload(days.async_stop)
         boiler = BoilerLink(hass, store)
         hass.data[DOMAIN]["boiler_link"] = boiler
         await boiler.async_start()

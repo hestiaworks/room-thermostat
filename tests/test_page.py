@@ -358,71 +358,53 @@ def test_the_balance_point_suggestion_only_drafts_the_change(source: str):
 # --- the history -----------------------------------------------------------
 
 
-def test_the_history_ranges_are_unchanged(source: str):
-    assert 'const SPANS = ["24h", "7d", "30d", "90d"]' in source
+def test_the_house_has_history_season_and_weather_and_a_room_has_a_history(source: str):
+    assert '[["history", "History"], ["season", "Season"], ["weather", "Weather"]]' in source
+    assert '[["now", "Now"], ["history", "History"], ["settings", "Settings"]]' in source
+    assert '["history", "weather"].includes(b)' in source
+    assert '["settings", "history"].includes(c)' in source
 
 
-def test_the_hysteresis_is_drawn_as_a_band(source: str):
-    assert "LANE.band" in source
-    assert "y(model.limit + model.hysteresis)" in source
+def test_the_house_history_ranges_and_comparison_are_the_canvas(source: str):
+    assert '[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]' in source
+    assert "Compare with" in source
+    assert 'this._dd("hx-cmp"' in source and "disabled: !v.compare" in source
+    assert '"Same week last year"' in source
+
+
+def test_each_screen_asks_its_own_command(source: str):
+    for command in ("room_thermostat/house_history", "room_thermostat/room_history", "room_thermostat/weather"):
+        assert command in source
 
 
 def test_a_gap_in_a_series_breaks_the_line(source: str):
-    lane = between(source, "  laneOne(model) {", "  laneTwo(model) {")
-    assert "value === null" in lane
-    assert "open = false" in lane
+    path = between(source, "  static _path(points, y, width = 1000) {", "  /** Time labels")
+    assert "value === null" in path
+    assert "open = false" in path
 
 
-def test_the_time_axis_is_labelled_at_both_ends(source: str):
-    assert "when(model.data.start" in source
-    assert "when(model.data.end" in source
+def test_a_room_can_be_hidden_from_the_all_rooms_chart(source: str):
+    assert 'data-act="hx-room"' in source
+    assert "click a room to hide it" in source
 
 
-def test_the_lanes_answer_a_pointer(source: str):
-    assert '"pointermove"' in source
-    assert "data-crosshair" in source
-    assert "data-readout" in source
-    # Kept across a redraw, which arrives with every reading.
-    assert "this._crossShow(this._cross.lane, this._cross.fraction)" in source
+def test_the_per_room_table_has_the_canvas_columns_and_compare_figures(source: str):
+    assert "<span>Room</span><span>Coldest</span><span>Warmest</span><span>Swing</span><span>Heating ran</span><span>Below target</span>" in source
+    assert 'class="small was"' in source
+    assert "1 Kh is one degree for one hour" in source
 
 
-def test_a_room_can_be_hidden_from_the_lanes(source: str):
-    assert 'data-act="series"' in source
+def test_a_figure_the_record_cannot_give_says_so_rather_than_a_number(source: str):
+    assert "Below target is known for" in source
+    assert "Needs about one heating season of data" in source
+    assert 'status sev offline">Preview' in source
+    assert "needs ${e.needed} heating days, has ${e.heating_days}" in source
 
 
-def test_a_room_that_is_off_is_not_counted_as_held_back(source: str):
-    assert '["heat", "heat_cool"].includes' in source
-    assert "asking &&" in source
-
-
-def test_the_what_if_table_replays_the_window_against_other_limits(source: str):
-    assert "whatIf(model)" in source
-    assert "dwell ignored" in source
-    assert "warmer, and the equipment runs more" in source
-    assert "colder, and it runs less" in source
-    assert "what you have now" in source
-
-
-def test_the_signature_says_what_it_needs_before_it_can_speak(source: str):
-    assert "before it can say anything" in source
-    assert "not enough heating weather to fit a line" in source
-    assert "the balance point lands at" in source
-    fit = source[source.index("  signature(model) {") :]
-    assert "day.hours > 0" in fit
-
-
-def test_the_run_strips_draw_every_block(source: str):
-    assert "blocksOf(flags, count)" in source
-    assert '"#1A1F24"' in source and '"#8A4A16"' in source
-    assert 'label: "Heating season"' in source
-    assert "One block =" in source
-    assert "Nothing ran — the season held everything idle." in source
-
-
-def test_every_table_value_carries_its_heading_on_a_phone(source: str):
-    for label in ("In season", "Would run", "Cold hours", "Ran", "Coldest", "Warmest", "Swing", "Off target"):
-        assert f'data-label="{label}"' in source
-    assert ".grid-table .td[data-label]::before{content:attr(data-label)" in source
+def test_weather_series_can_be_turned_off_and_a_day_read(source: str):
+    assert 'data-act="hx-wxs"' in source
+    assert 'data-act="hx-day"' in source
+    assert "Tap a day to read it." in source
 
 
 def test_the_status_bar_inset_adds_to_the_app_bar_rather_than_eating_it(source: str):
