@@ -8,7 +8,8 @@
  *   ... --route "#house/history" --hover 0.6 --out /tmp/lanes
  *
  * Routes: #rooms · #rooms/<id>/now · #rooms/<id>/settings · #rooms/new ·
- * #house/history · #house/season. Writes <out>-desktop.png and <out>-phone.png
+ * #house/history · #house/season. --unlinked drops the boiler and
+ * underfloor heating links; --js "el._pickHouseMode('away')" shows Away. Writes <out>-desktop.png and <out>-phone.png
  * (iPhone width, WebKit) and prints each page's scrollWidth: anything above
  * the viewport is something sticking out past the screen edge.
  *
@@ -32,6 +33,8 @@ const out = opt("out", "/tmp/room-thermostat");
 const js = opt("js", "");
 const hover = opt("hover", "");
 const light = args.includes("--light");
+// --unlinked: the boiler and underfloor heating not linked, to see the "Link" blocks.
+const unlinked = args.includes("--unlinked");
 const only = opt("only", "");
 // Fonts as data URIs: a page loaded with setContent may not read file:// URLs.
 const page = readFileSync(resolve(ROOT, "room-thermostat-page.js"), "utf8").replace(
@@ -39,7 +42,7 @@ const page = readFileSync(resolve(ROOT, "room-thermostat-page.js"), "utf8").repl
   (_m, f) => `url('data:font/woff2;base64,${readFileSync(resolve(ROOT, "fonts", f)).toString("base64")}')`);
 const html = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0;background:${light ? "#EFF1EE" : "#0E1012"}">
 <script>window.__errors = []; addEventListener("error", (e) => __errors.push(e.message)); addEventListener("unhandledrejection", (e) => __errors.push(String(e.reason)));</script>
-<script>${readFileSync(resolve(HERE, "fixture.js"), "utf8")}</script>
+${unlinked ? "<script>window.PREVIEW_UNLINKED = true;</script>" : ""}<script>${readFileSync(resolve(HERE, "fixture.js"), "utf8")}</script>
 <script>history.replaceState(null, "", ${JSON.stringify(route)});</script>
 <script>${page}</script>
 <room-thermostat-page${light ? ' class="light"' : ""}></room-thermostat-page>

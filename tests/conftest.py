@@ -4,7 +4,11 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
+def auto_enable_custom_integrations(request):
+    """Custom integrations on; the recorder first, for tests marked `recorder`."""
+    if request.node.get_closest_marker("recorder"):
+        request.getfixturevalue("recorder_mock")
+    request.getfixturevalue("enable_custom_integrations")
     yield
 
 

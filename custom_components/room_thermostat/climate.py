@@ -36,6 +36,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import control, seasons
+from .house_mode import house_request
 from .model import Room
 from .store import RoomStore
 from .const import (
@@ -330,6 +331,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             # Seasons device to find out.
             "heating_season": heating_season,
             "cooling_season": cooling_season,
+            # The house mode, and the target the room is held to because of it.
+            "house_mode": self.hass.data[DOMAIN]["store"].house.mode,
+            "effective_target": self._effective_target,
         }
 
     @property
@@ -448,8 +452,22 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             cool_override=cool_override,
         )
 
+    def _request(self) -> tuple[str, float, float, float]:
+        """The room's own request, as the house mode lets it stand."""
+        house = self.hass.data[DOMAIN]["store"].house
+        return house_request(house.mode, house.away_temperature, str(self._mode),
+                             self._target, self._target_low, self._target_high)
+
+    @property
+    def _effective_target(self) -> float | None:
+        hvac_mode, target, low, _high = self._request()
+        if hvac_mode == "off":
+            return None
+        return low if hvac_mode == "heat_cool" else target
+
     async def _apply(self) -> None:
         now = dt_util.utcnow().timestamp()
+        hvac_mode, target, low, high = self._request()
         decision = control.decide(
             self._config(),
             control.Readings(
@@ -462,10 +480,10 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 ),
             ),
             control.Request(
-                hvac_mode=str(self._mode),
-                target=self._target,
-                target_low=self._target_low,
-                target_high=self._target_high,
+                hvac_mode=hvac_mode,
+                target=target,
+                target_low=low,
+                target_high=high,
             ),
             self._state,
             now=now,
@@ -612,6 +630,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._watching = async_track_state_change_event(self.hass, watched, _changed)
 
     @callback
+    def _house_changed(self) -> None:
+        # The same signal says a room was taken away; this may be that room.
+        if self.hass.data[DOMAIN]["store"].room(self._room_id) is not None:
+            self.hass.async_create_task(self._apply())
+
+    @callback
     def _room_changed(self, room_id: str) -> None:
         """A room that has been edited may watch different entities, and may
         have been renamed."""
@@ -660,6 +684,10 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self.async_on_remove(lambda: self._unwatch())
         self.async_on_remove(
             async_dispatcher_connect(self.hass, SIGNAL_ROOM, self._room_changed)
+        )
+        # The house record changed: the house mode may have.
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_ROOMS, self._house_changed)
         )
         self.async_on_remove(
             async_track_time_interval(self.hass, self._wake, TICK)

@@ -95,6 +95,29 @@ off; the entry itself is created by the integration and comes back if deleted.
 away from the air conditioners' exhaust. One in October afternoon sun reads
 40 °C, which drags the average up and holds the heating off on a cold day.
 
+## House mode
+
+One choice for every room, on the Rooms page:
+
+- **Schedule**: each room keeps its own target.
+- **Away**: until the time you pick, heating aims at one temperature for every
+  room (17 °C unless you change it), never warmer than a room's own target.
+  Cooling is left alone. The house goes back to Schedule on its own.
+- **Off**: every room is off. Frost protection still applies.
+
+A room's own target and mode are kept and come back unchanged.
+
+## Problems
+
+Each room has a `binary_sensor.<room>_problem`. It is on while something needs
+attention, and its `problems` attribute lists everything the page shows:
+
+| Problem | Level |
+| --- | --- |
+| The temperature sensor is unavailable for 5 min, or has not reported for 90 min | critical |
+| A heater or the air conditioner is unavailable for 5 min | warning |
+| Humidity above 70 % or below 35 % for 3 h or more in the last 24 h | information only (the sensor stays off) |
+
 ## Licence
 
 MIT.

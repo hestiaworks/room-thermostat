@@ -140,7 +140,8 @@ button.chip{cursor:pointer;height:28px}
 button.chip:disabled{cursor:default;opacity:.55}
 button.chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .legend button.chip{border:0;cursor:pointer}
-.rlist .rh,.rlist .rrow{display:grid;grid-template-columns:minmax(0,2.2fr) 110px 150px minmax(0,1.6fr) 20px;align-items:center;gap:12px;padding:12px 16px;min-height:64px;color:var(--ink);text-decoration:none}
+.rlist .rh,.rlist .rrow{display:grid;grid-template-columns:minmax(0,2.2fr) 110px 150px minmax(0,1.6fr) minmax(0,1.2fr) 20px;align-items:center;gap:12px;padding:12px 16px;min-height:64px;color:var(--ink);text-decoration:none}
+.c-target > .small{margin-top:4px}
 .rlist .rrow{cursor:pointer}
 .rlist .rrow > *{min-width:0}
 .rlist .rrow + .rrow{border-top:1px solid var(--line)}
@@ -185,6 +186,23 @@ button.chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .dd-opt.on{background:var(--wash);box-shadow:inset 3px 0 0 var(--accent)}
 .dd-opt.on::before{content:'✓';position:absolute;left:14px;color:var(--accent-ink)}
 .status.warn{background:var(--wash);color:var(--pending)}
+/* from the canvas: problems, house mode, not-linked blocks, loop rows */
+.status.crit{background:var(--danger-wash);color:var(--danger)}
+.status.sev{min-width:84px;text-align:center}
+.band > .row.notice{border:0;background:none;padding:12px 16px;box-shadow:inset 3px 0 0 var(--accent)}
+.band > * + .row.notice,.band > .row.notice + *{border-top:1px solid var(--line)}
+.band > .row.notice.warn{box-shadow:inset 3px 0 0 var(--pending)}
+.band > .row.notice.crit{box-shadow:inset 3px 0 0 var(--danger)}
+.hm .row.tall{flex-wrap:wrap}
+.hm .hmf{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.hm .hmf .inp{width:auto;min-width:150px}
+.hm .hmf .stp input.inp{width:68px;min-width:0}
+.notlinked{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px dashed var(--line);color:var(--muted);font:400 13px/1.4 Barlow;flex-wrap:wrap}
+.split > * > .notlinked{align-self:stretch}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,200px) minmax(84px,auto);align-items:center;gap:12px;min-height:40px;padding:6px 16px}
+.lrow > *{min-width:0}
+.lrow.lhead{min-height:32px;border-top:1px solid var(--line)}
+.small.ilbl{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 /* settings kit, shared by the Boiler, Underfloor heating and Room Thermostat pages */
 .save-state{font:400 13px/1.2 Barlow,sans-serif;color:var(--muted);white-space:nowrap}
 .save-state.dirty{color:var(--accent-ink)}
@@ -290,8 +308,17 @@ line.crosshair{stroke:var(--ink);stroke-width:1;opacity:.55}
  .hide-sm{display:none !important}
  .rlist .rh{display:none}
  .rlist .rrow{grid-template-columns:minmax(0,1fr) auto 16px;row-gap:8px;padding:10px 16px}
- .rlist .rrow .c-target{grid-column:1;grid-row:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
- .rlist .rrow .c-mode{grid-column:2 / -1;grid-row:2;justify-self:end}
+ .rlist .rrow .c-next{display:none}
+ .rlist .rrow .c-target{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+ .rlist .rrow .c-target > .small{margin-top:0}
+ .rlist .rrow .c-heat{grid-column:1/-1;grid-row:3}
+ .lrow{grid-template-columns:minmax(0,1fr) minmax(84px,auto)}
+ .lrow > .small{grid-column:1/-1;grid-row:2}
+ .lrow.lhead > :nth-child(2){display:none}
+ .row.tall:has(> .status.sev){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:6px;align-items:center}
+ .row.tall:has(> .status.sev) > .status.sev{grid-column:1;grid-row:1;justify-self:start;min-width:0}
+ .row.tall:has(> .status.sev) > .grow{grid-column:1 / -1;grid-row:2}
+ .row.tall:has(> .status.sev) > :not(.status):not(.grow){grid-column:2;grid-row:1;justify-self:end}
  .dd-menu{max-width:calc(100vw - 32px)}
  .stepper button{width:36px}
  .stepper .v{min-width:72px;font-size:20px}
@@ -437,6 +464,66 @@ const when = (timestamp, span) => {
     : at.toLocaleDateString([], { day: "numeric", month: "short" });
 };
 
+// ---- clock words: 24-hour, English day and month names, as the canvas writes them -------------
+const pad2 = (n) => String(n).padStart(2, "0");
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/** "Mon 1 Dec" */
+const dayLabel = (d) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+/** "05:40" today, "Sat 05:40" on another day. */
+const clockOf = (d) => (sameDay(d, new Date()) ? hhmm(d) : `${DAYS[d.getDay()]} ${hhmm(d)}`);
+/** ISO 8601 with the local offset, which is what house/update takes for away_until. */
+const isoLocal = (d) => {
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:00${sign}${pad2(Math.floor(Math.abs(off) / 60))}:${pad2(Math.abs(off) % 60)}`;
+};
+/** The value a datetime-local input shows. */
+const inputLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${hhmm(d)}`;
+const tomorrowAt18 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(18, 0, 0, 0); return d; };
+/** 17 → "17", 17.5 → "17.5" */
+const plainT = (v) => (Number.isInteger(Number(v)) ? String(Number(v)) : Number(v).toFixed(1));
+/** loop 5 · loops 1–4 · loops 1, 3 */
+const loopsLabel = (nums) => {
+  const n = [...new Set(nums)].sort((a, b) => a - b);
+  if (n.length === 1) return `loop ${n[0]}`;
+  return n[n.length - 1] - n[0] === n.length - 1 ? `loops ${n[0]}–${n[n.length - 1]}` : `loops ${n.join(", ")}`;
+};
+const ON_STATES = ["on", "open", "opening"];
+const OFF_STATES = ["off", "closed", "closing"];
+/** A heater's state honouring "wired the other way round". */
+const heaterOn = (state, inverted) => Boolean(state) && (inverted ? OFF_STATES : ON_STATES).includes(state.state);
+const SEV = {
+  critical: ["Critical", "status sev crit", 0],
+  warning: ["Warning", "status sev warn", 1],
+  info: ["Info", "status sev offline", 2],
+};
+const FLOOR = "background:var(--c-floor)";
+const RAD = "background:var(--c-rad)";
+const AC = "background:var(--c-ac)";
+const OFF_DOT = "background:var(--disabled)";
+const RATE_INFO = ["Heating rate", "How fast the room temperature is changing, measured over the last 30–60 minutes. A heated floor rises slowly, often 0.2–0.5 °C/h; radiators and the air conditioner are faster. Near zero while heating means the heat only just covers what the room loses."];
+const CONTROL = { controlled: ["Controlled", "status online"], own_settings: ["Own settings", "status offline"], falling_back: ["Falling back", "status warn"] };
+
+/**
+ * Rate of change from a recorder answer: least squares over the last hour, in °C/h.
+ * The reading holds until it changes, so the last value is carried to now.
+ */
+const rateOf = (points, now) => {
+  if (points.length < 2 || now - points[0].t < 1800) return "Rate unknown yet";
+  const pts = [...points, { t: now, v: points[points.length - 1].v }];
+  const mt = pts.reduce((s, p) => s + p.t, 0) / pts.length;
+  const mv = pts.reduce((s, p) => s + p.v, 0) / pts.length;
+  const cov = pts.reduce((s, p) => s + (p.t - mt) * (p.v - mv), 0);
+  const varT = pts.reduce((s, p) => s + (p.t - mt) ** 2, 0);
+  const perHour = varT ? (cov / varT) * 3600 : 0;
+  const mins = Math.min(60, Math.round((now - points[0].t) / 60));
+  const word = perHour >= 0.05 ? `Rising ${perHour.toFixed(1)} °C/h` : perHour <= -0.05 ? `Falling ${Math.abs(perHour).toFixed(1)} °C/h` : "Steady";
+  return `${word} · last ${mins} min`;
+};
+
 /** Where an address points. Old addresses (#house, #history) still open the screen they meant. */
 const parseRoute = (hash) => {
   const [a, b, c] = String(hash || "").replace(/^#/, "").split("/").filter(Boolean).map((p) => { try { return decodeURIComponent(p); } catch (_e) { return p; } });
@@ -468,6 +555,11 @@ class RoomThermostatPage extends HTMLElement {
     this._busy = false;
     this._pending = {}; // targets and modes asked for, shown until Home Assistant agrees
     this._timers = {};
+    this._subs = {}; // boiler and underfloor heating, while a screen that shows them is open
+    this._rates = {}; // room id → rate-of-change text
+    this._linkErr = {};
+    this._linkBusy = null;
+    this._hmErr = null; // a house mode field the server refused: {field, msg}
     this._root.addEventListener("click", (e) => {
       const sb = e.target.closest(".sb");
       if (sb) { if (e.detail === 0) this._stepBy(sb, Number(sb.dataset.sb)); return; }
@@ -499,6 +591,24 @@ class RoomThermostatPage extends HTMLElement {
     // is patched, not replaced, so an open list stays open and the scroll
     // stays put; a field being typed in is left alone entirely.
     else if (this._rooms && !this._editing()) this._render();
+    if (this._rooms) this._syncHouseMode();
+  }
+
+  /** The house mode changes without this page: Away ends on its own, or
+   * another screen picks a mode. Each room carries it, so a room that
+   * disagrees with the page's copy means re-reading it. Only the mode fields
+   * are taken, so unsaved Season edits are left alone. */
+  _syncHouseMode() {
+    if (this._houseSyncing || !this._house) return;
+    const seen = Object.values(this._hass.states || {}).find(
+      (st) => st.entity_id.startsWith("climate.") && st.attributes?.room_id && st.attributes.house_mode);
+    if (!seen || seen.attributes.house_mode === (this._house.mode || "schedule")) return;
+    this._houseSyncing = true;
+    this._hass.callWS({ type: "room_thermostat/rooms/list" }).then((record) => {
+      const h = record.house || {};
+      Object.assign(this._house, { mode: h.mode, away_until: h.away_until, away_temperature: h.away_temperature });
+      this._render();
+    }).catch(() => {}).finally(() => { this._houseSyncing = false; });
   }
 
   get hass() {
@@ -513,6 +623,8 @@ class RoomThermostatPage extends HTMLElement {
     installFonts();
     window.addEventListener("hashchange", this._onHash);
     window.addEventListener("click", this._outside);
+    // "last command 12 s ago" moves on by itself; one text node, not a render.
+    this._tick = setInterval(() => this._tickAgo(), 1000);
     this._go(parseRoute(location.hash), { write: "replace", scroll: false });
     if (this._hass && !this._rooms) this._load();
   }
@@ -521,6 +633,97 @@ class RoomThermostatPage extends HTMLElement {
     window.removeEventListener("hashchange", this._onHash);
     window.removeEventListener("click", this._outside);
     this._holdStop();
+    clearInterval(this._tick);
+    clearInterval(this._rateTimer);
+    this._rateTimer = null;
+    this._syncSubs(false);
+  }
+
+  // ---- what the boiler and underfloor heating say, while a screen shows it -----------------------
+
+  /** Subscribe while Rooms or a room's Now is open and the module is linked; unsubscribe otherwise. */
+  _syncSubs(allowed = true) {
+    const r = this._s.route;
+    const showing = allowed && this.isConnected && Boolean(this._rooms) && Boolean(this._hass?.connection)
+      && (r.view === "rooms" || (r.view === "room" && r.tab === "now" && r.id !== "new"));
+    this._sub("boiler", "ebus_boiler/subscribe", showing && Boolean(this._house?.boiler_link));
+    this._sub("ufh", "underfloor_heating/subscribe", showing && Boolean(this._house?.ufh_link));
+  }
+
+  _sub(key, type, want) {
+    const s = (this._subs[key] ||= { unsub: null, pending: false, data: null, failed: null, want: false });
+    s.want = want;
+    if (!want) {
+      if (s.unsub) { try { s.unsub(); } catch (_e) { /* already gone */ } }
+      Object.assign(s, { unsub: null, data: null, failed: null });
+      return;
+    }
+    if (s.unsub || s.pending || s.failed) return;
+    s.pending = true;
+    let first = true;
+    this._hass.connection.subscribeMessage((event) => {
+      s.data = event;
+      if (first || !this._editing()) this._render();
+      first = false;
+    }, { type }).then((unsub) => {
+      s.pending = false;
+      if (!s.want) { try { unsub(); } catch (_e) { /* gone */ } return; }
+      s.unsub = unsub;
+    }).catch((err) => {
+      // Not installed, or refused: the screen shows the not-linked block.
+      s.pending = false;
+      s.failed = errText(err) || "failed";
+      this._render();
+    });
+  }
+
+  /** The module's latest push, or null if it is not linked, not installed or has not answered yet. */
+  _feed(key) {
+    const s = this._subs[key];
+    return s && s.want && !s.failed ? s.data : null;
+  }
+
+  /** linked | waiting | not-linked */
+  _feedState(key) {
+    const s = this._subs[key];
+    const link = key === "boiler" ? this._house?.boiler_link : this._house?.ufh_link;
+    if (!link || s?.failed) return "not-linked";
+    return s?.data ? "linked" : "waiting";
+  }
+
+  _agoText() {
+    const at = this._feed("boiler")?.control?.last_sent_at;
+    if (typeof at !== "number") return "no command sent yet";
+    const s = Math.max(0, Math.round(Date.now() / 1000 - at));
+    return `last command ${s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`} ago`;
+  }
+
+  _tickAgo() {
+    const el = this._root.getElementById("boiler-ago");
+    if (el) { const t = this._agoText(); if (el.textContent !== t) el.textContent = t; }
+  }
+
+  // ---- rate of change, from the recorder -------------------------------------------------------
+
+  async _loadRate(roomId) {
+    const room = this._room(roomId);
+    const sensor = room?.temperature_sensor;
+    if (!sensor) return;
+    const start = Date.now() / 1000 - 3600;
+    let text = "Rate unknown yet";
+    try {
+      const res = await this._hass.callWS({
+        type: "history/history_during_period", start_time: new Date(start * 1000).toISOString(),
+        entity_ids: [sensor], minimal_response: true, no_attributes: true,
+      });
+      const points = (res?.[sensor] || []).map((x) => ({
+        t: Math.max(start, Number(x.lu ?? x.lc ?? Date.parse(x.last_updated || x.last_changed) / 1000)),
+        v: Number(x.s ?? x.state),
+      })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v));
+      text = rateOf(points, Date.now() / 1000);
+    } catch (_err) { /* no recorder: the rate is simply unknown */ }
+    this._rates[roomId] = text;
+    if (!this._editing()) this._render();
   }
 
   async _load() {
@@ -560,6 +763,8 @@ class RoomThermostatPage extends HTMLElement {
     if (route.view === "house") this._s.houseTab = route.tab;
     Object.assign(this._s, { openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false });
     this._fieldErr = null;
+    this._hmErr = null;
+    this._linkErr = {};
     const hash = hashOf(route);
     if (write && location.hash !== hash) {
       const how = write === "replace" || (write === "auto" && same) || !location.hash ? "replaceState" : "pushState";
@@ -574,6 +779,13 @@ class RoomThermostatPage extends HTMLElement {
   _enter() {
     const r = this._s.route;
     if (!this._rooms) return;
+    clearInterval(this._rateTimer);
+    this._rateTimer = null;
+    if (r.view === "room" && r.tab === "now" && r.id !== "new") {
+      // When Room · Now opens, and every 5 min while it stays open.
+      this._loadRate(r.id);
+      this._rateTimer = setInterval(() => this._loadRate(r.id), 300000);
+    }
     if (r.view === "room" && r.tab === "settings") {
       const room = r.id === "new" ? { ...clone(NEW_ROOM) } : this._room(r.id);
       this._saved = room ? clone(room) : null;
@@ -604,11 +816,47 @@ class RoomThermostatPage extends HTMLElement {
 
   // ---- what a room is doing -------------------------------------------------------------------
 
+  /** room id → its climate entity and its problem sensor, rebuilt when the states change. */
+  _index() {
+    const states = this._hass?.states || {};
+    if (this._idx && this._idx.states === states) return this._idx;
+    const climate = {}, problems = {};
+    for (const state of Object.values(states)) {
+      const id = state.attributes?.room_id;
+      if (id === undefined) continue;
+      if (state.entity_id?.startsWith("climate.")) climate[id] = state;
+      else if (state.entity_id?.startsWith("binary_sensor.") && Array.isArray(state.attributes.problems)) problems[id] = state;
+    }
+    this._idx = { states, climate, problems };
+    return this._idx;
+  }
+
   climateOf(room) {
     // Joined by id rather than by name: two rooms may be named alike, and a
     // room being renamed would otherwise lose its entity mid-edit.
-    return Object.values(this._hass?.states || {}).find(
-      (state) => state.entity_id?.startsWith("climate.") && state.attributes?.room_id === room.id) || null;
+    const state = this._index().climate[room.id];
+    return state && state.attributes?.room_id === room.id ? state : null;
+  }
+
+  /** This room's open problems, worst first. */
+  problemsOf(room) {
+    const list = this._index().problems[room.id]?.attributes?.problems || [];
+    return list.filter((p) => p && p.title).slice().sort((a, b) => (SEV[a.severity]?.[2] ?? 3) - (SEV[b.severity]?.[2] ?? 3));
+  }
+
+  /** The area of the room's thermostat, if Home Assistant has one for it. */
+  areaOf(entityId) {
+    const h = this._hass || {};
+    const ent = h.entities?.[entityId];
+    const areaId = ent?.area_id || (ent?.device_id ? h.devices?.[ent.device_id]?.area_id : null);
+    return areaId ? h.areas?.[areaId]?.name || "" : "";
+  }
+
+  _problemRow(p, prefix = "") {
+    const [word, cls] = SEV[p.severity] || SEV.info;
+    const title = prefix ? `${prefix}: ${p.title.charAt(0).toLowerCase()}${p.title.slice(1)}` : p.title;
+    const at = p.when || (typeof p.since === "number" ? `since ${clockOf(new Date(p.since * 1000))}` : "");
+    return `<div class="row tall"><span class="${cls}">${word}</span><div class="grow"><div>${esc(title)}</div>${p.detail ? `<div class="sub">${esc(p.detail)}</div>` : ""}</div>${at ? `<span class="small">${esc(at)}</span>` : ""}</div>`;
   }
 
   liveOf(room) {
@@ -633,8 +881,20 @@ class RoomThermostatPage extends HTMLElement {
     else if (action === "drying") doing = "Drying — no setpoint in this mode";
     else if (action === "fan") doing = "Running — fan only";
     else doing = "At target, idle";
+    // The house mode overrules the room's own (the record's mode is the fallback while the attribute is new).
+    const houseMode = attributes.house_mode || this._house?.mode || "schedule";
+    const effective = attributes.effective_target ?? (houseMode === "away" ? this._house?.away_temperature : null);
+    if (state && houseMode === "off") doing = `Heating is off in every room — frost protection still holds at ${frost} °C`;
+    else if (state && houseMode === "away" && ["heat", "heat_cool"].includes(mode)) {
+      doing = action === "heating" ? `Heating to ${number(effective)} °C · away` : `Away · held at ${number(effective)} °C`;
+    }
 
     return {
+      attributes,
+      heatDemand: attributes.heat_demand === true,
+      heatingSeason: attributes.heating_season !== false,
+      houseMode,
+      effective,
       entityId: state?.entity_id || null,
       mode,
       modes: attributes.hvac_modes || [],
@@ -793,6 +1053,85 @@ class RoomThermostatPage extends HTMLElement {
     else if (act === "sug-undo" && d) { d.heat_limit = this._s.sugFrom ?? this._saved?.heat_limit; this._s.sug = "pending"; this._render(); }
     else if (act === "sug-keep") this._set({ sug: "kept" });
     else if (act === "sug-why") this._set({ sugWhy: !this._s.sugWhy });
+    else if (act === "hm") this._pickHouseMode(v);
+    else if (act === "link") this._link(v);
+  }
+
+  // ---- house mode: a command, sent at once, never drafted ----------------------------------------
+
+  _pickHouseMode(mode) {
+    const house = this._house || {};
+    if ((house.mode || "schedule") === mode) return;
+    const patch = { mode };
+    if (mode === "away") {
+      const until = house.away_until ? new Date(house.away_until) : null;
+      patch.away_until = isoLocal(until && until.getTime() > Date.now() ? until : tomorrowAt18());
+      patch.away_temperature = Number(house.away_temperature ?? 17);
+    }
+    this._houseUpdate(patch);
+  }
+
+  _hmInput(el, type) {
+    const field = el.dataset.hm;
+    if (field === "away_until") {
+      if (type !== "change") return;
+      const at = new Date(el.value);
+      if (!el.value || Number.isNaN(at.getTime())) return;
+      if (at.getTime() <= Date.now()) { this._hmErr = { field, msg: "Pick a time in the future." }; this._render(); return; }
+      this._houseUpdate({ away_until: isoLocal(at) });
+      return;
+    }
+    if (field === "away_temperature") {
+      const v = Number(el.value);
+      clearTimeout(this._hmTimer);
+      if (el.value.trim() === "" || !Number.isFinite(v)) return;
+      // Shown at once, so a reading arriving mid-hold does not put the old number back;
+      // sent once the taps stop, so holding + is one command.
+      this._awayT = v;
+      this._hmTimer = setTimeout(() => {
+        if (v < 5 || v > 25) { this._hmErr = { field, msg: "Every room at: 5–25 °C" }; this._render(); return; }
+        if (v !== Number(this._house?.away_temperature)) this._houseUpdate({ away_temperature: v });
+        else { this._awayT = null; this._render(); }
+      }, 600);
+    }
+  }
+
+  async _houseUpdate(patch) {
+    const before = this._house;
+    this._hmErr = null;
+    this._house = { ...before, ...patch };
+    this._render();
+    try {
+      const saved = await this._hass.callWS({ type: "room_thermostat/house/update", house: patch });
+      if (saved && typeof saved === "object" && "mode" in saved) this._house = saved;
+      if (this._error === LOST) this._error = null;
+    } catch (err) {
+      this._house = before;
+      const code = errCode(err);
+      if (code.startsWith("invalid:")) this._hmErr = { field: code.slice(8), msg: errText(err) };
+      else this._error = errText(err);
+    }
+    if ("away_temperature" in patch) this._awayT = null;
+    this._render();
+  }
+
+  async _link(which) {
+    this._linkBusy = which;
+    this._linkErr = { ...this._linkErr, [which]: null };
+    this._render();
+    try {
+      await this._hass.callWS({ type: which === "boiler" ? "ebus_boiler/link" : "underfloor_heating/link", domain: "room_thermostat" });
+      // A failed subscription is tried again once the record says it is linked.
+      if (this._subs[which]) this._subs[which].failed = null;
+      this._linkBusy = null;
+      await this._load();
+    } catch (err) {
+      this._linkBusy = null;
+      const msg = errText(err);
+      this._linkErr = { ...this._linkErr, [which]: /unknown command/i.test(msg) || errCode(err) === "unknown_command"
+        ? (which === "boiler" ? "Boiler is not installed in Home Assistant." : "Underfloor heating is not installed in Home Assistant.") : msg };
+      this._render();
+    }
   }
 
   _key(e) {
@@ -836,6 +1175,7 @@ class RoomThermostatPage extends HTMLElement {
   _input(e) {
     const el = e.target;
     if (el.dataset.pkSearch !== undefined) { this._s.pkq = el.value; this._render(); return; }
+    if (el.dataset.hm) { this._hmInput(el, e.type); return; }
     const d = this._draft;
     if (!d) return;
     if (el.dataset.inverted) {
@@ -1019,6 +1359,10 @@ class RoomThermostatPage extends HTMLElement {
     }
     delete draft.boiler_link;
     delete draft.ufh_link;
+    // House mode is changed on Rooms, at once, never through this save.
+    delete draft.mode;
+    delete draft.away_until;
+    delete draft.away_temperature;
     return draft;
   }
 
@@ -1126,6 +1470,7 @@ class RoomThermostatPage extends HTMLElement {
   // ---- render -----------------------------------------------------------------------------------
 
   _render() {
+    this._syncSubs();
     const r = this._s.route;
     const body = !this._rooms
       ? `<main>${this._error ? "" : `<div class="empty">Reading the rooms…</div>`}</main>`
@@ -1182,6 +1527,66 @@ class RoomThermostatPage extends HTMLElement {
       `<button class="${on ? "active" : ""}" role="tab" aria-selected="${on}" data-act="go" data-v="${esc(hash)}">${label}</button>`).join("")}</div>`;
   }
 
+  // ---- what heats a room, and whether it is on --------------------------------------------------
+
+  /**
+   * A heater is a floor loop if it is a loop's relay in Underfloor heating (when linked), or if its
+   * id says under_floor; anything else is a radiator. The air conditioner is the room's cooler.
+   */
+  heatOf(room) {
+    const states = this._hass?.states || {};
+    const ufhLoops = this._feed("ufh")?.loops || [];
+    const inv = new Set(room.inverted_heaters || []);
+    const heaters = room.heaters || [];
+    const isFloor = (h) => ufhLoops.some((l) => l.relay === h) || h.includes("under_floor");
+    const floorIds = heaters.filter(isFloor);
+    const radIds = heaters.filter((h) => !isFloor(h));
+    const loops = ufhLoops.filter((l) => floorIds.includes(l.relay) || (l.rooms || []).some((m) => m.id === room.id));
+    for (const h of floorIds) {
+      if (loops.some((l) => l.relay === h)) continue;
+      const m = /(\d+)$/.exec(h);
+      loops.push({ n: m ? Number(m[1]) : null, relay: h, rooms: [], name: "", own: true });
+    }
+    loops.sort((a, b) => (a.n ?? 99) - (b.n ?? 99));
+    const loopOn = (l) => (l.valve ? ["open", "opening"].includes(l.valve) : heaterOn(states[l.relay], inv.has(l.relay)));
+    const latest = (ids) => {
+      const t = ids.map((id) => Date.parse(states[id]?.last_changed || "")).filter(Number.isFinite);
+      return t.length ? new Date(Math.max(...t)) : null;
+    };
+    const floor = loops.length ? {
+      loops, nums: loops.map((l) => l.n).filter((n) => n != null),
+      on: loops.some(loopOn), since: latest(loops.map((l) => l.relay).filter(Boolean)),
+      sharedLoop: loops.find((l) => (l.rooms || []).length > 1) || null,
+    } : null;
+    const rads = radIds.length ? { ids: radIds, on: radIds.some((h) => heaterOn(states[h], inv.has(h))), since: latest(radIds) } : null;
+    const ac = room.cooler ? { id: room.cooler, boost: room.allow_ac_heat === true, on: states[room.cooler]?.attributes?.hvac_action === "heating" } : null;
+    return { floor, rads, ac };
+  }
+
+  _floorWord(floor) {
+    return floor.nums.length ? `Floor · ${loopsLabel(floor.nums)}` : "Floor";
+  }
+
+  _chip(label, on, dot) {
+    return `<span class="chip${on ? "" : " off"}"><i style="${on ? dot : OFF_DOT}"></i>${esc(label)}</span>`;
+  }
+
+  /** "Heating it now", as the canvas draws it. */
+  _chips(live, heat) {
+    if (!live.heatingSeason) return this._chip("Nothing · out of season", false);
+    const out = [];
+    if (heat.floor) out.push(this._chip(this._floorWord(heat.floor) + (heat.floor.sharedLoop ? " (shared)" : ""), heat.floor.on, FLOOR));
+    if (heat.rads) out.push(this._chip(heat.rads.ids.length === 1 ? "Radiator" : `Radiators ×${heat.rads.ids.length}`, heat.rads.on, RAD));
+    if (heat.ac?.boost) out.push(this._chip("AC boost", heat.ac.on, AC));
+    return out.join("") || this._chip("Nothing to heat with", false);
+  }
+
+  _notLinked(which, text) {
+    const busy = this._linkBusy === which;
+    const err = this._linkErr[which];
+    return `<div class="notlinked"><div class="spacer">${esc(text)}</div><button class="btn sm" data-act="link" data-v="${which}"${busy ? " disabled" : ""}>${busy ? "Linking…" : "Link"}</button>${ferrHtml(err)}</div>`;
+  }
+
   // ---- Rooms --------------------------------------------------------------------------------------
 
   roomsTab() {
@@ -1190,23 +1595,97 @@ class RoomThermostatPage extends HTMLElement {
       return `<main><section><div class="sl">Rooms</div><div class="band"><div class="row tall"><div class="grow"><div>No rooms yet</div>
         <div class="sub">A room is a temperature sensor and whatever heats or cools it.</div></div><button class="btn primary" data-act="add-room">Add room</button></div></div></section></main>`;
     }
-    const lives = rooms.map((room) => [room, this.liveOf(room)]);
-    const calling = lives.filter(([, live]) => live.action === "heating").length;
-    const rows = lives.map(([room, live]) => {
-      const canSet = live.entityId && live.target != null && live.mode !== "off";
-      const target = canSet
-        ? `<div class="mini"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower ${esc(room.name)} target">−</button><span class="read">${deg(live.target)}</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise ${esc(room.name)} target">+</button></div>`
-        : `<span class="read" style="font-size:17px">${live.mode === "off" && live.entityId ? "Off" : "—"}</span>`;
-      const hum = live.humidity == null ? (room.humidity_sensor ? "no humidity reading" : "") : `${Math.round(live.humidity)} % humidity`;
+    const house = this._house || {};
+    const hmode = house.mode || "schedule";
+    const all = rooms.map((room) => ({ room, live: this.liveOf(room), heat: this.heatOf(room) }));
+    const calling = all.filter((x) => x.live.heatDemand);
+    const sections = [];
+
+    const problems = rooms.flatMap((room) => this.problemsOf(room).map((p) => ({ p, room })))
+      .sort((a, b) => (SEV[a.p.severity]?.[2] ?? 3) - (SEV[b.p.severity]?.[2] ?? 3));
+    if (problems.length) {
+      sections.push(`<section><div class="sl">Problems <span class="est">· ${problems.length} open · each is also a problem sensor in Home Assistant</span></div>
+        <div class="band">${problems.map(({ p, room }) => this._problemRow(p, room.name)).join("")}</div></section>`);
+    }
+
+    sections.push(this._houseModeSection(house, hmode));
+
+    const T = Number(this._awayT ?? house.away_temperature ?? 17);
+    const until = house.away_until ? new Date(house.away_until) : null;
+    const rows = all.map(({ room, live, heat }) => {
+      const hasSensor = Boolean(room.temperature_sensor);
+      const area = live.entityId ? this.areaOf(live.entityId) : "";
+      const frost = plainT(room.frost_temperature ?? 5);
+      let target, next, chips;
+      if (hmode === "away" || hmode === "off") {
+        const away = hmode === "away";
+        target = `<span class="read" style="font-size:17px">${away ? deg(live.effective ?? T) : "Off"}</span><div class="small">${away ? "Away" : `frost ${frost}°`}</div>`;
+        next = away ? (until ? `until ${DAYS[until.getDay()]} ${hhmm(until)}` : "") : "when turned back on";
+        // Away still heats a room that is below the away temperature, and then it says so.
+        chips = away && live.action === "heating"
+          ? this._chip(`${heat.floor ? "Floor" : heat.rads ? "Radiator" : "AC"} · away ${plainT(T)}°`, true, heat.floor ? FLOOR : heat.rads ? RAD : AC)
+          : this._chip(away ? "Nothing · away" : "Nothing · heating off", false);
+      } else {
+        const canSet = live.entityId && live.target != null && live.mode !== "off";
+        target = canSet
+          ? `<div class="mini"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower ${esc(room.name)} target">−</button><span class="read">${deg(live.target)}</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise ${esc(room.name)} target">+</button></div><div class="small">${esc(MODE_WORD[live.mode] || live.mode)}</div>`
+          : `<span class="read" style="font-size:17px">${live.mode === "off" && live.entityId ? "Off" : "—"}</span><div class="small">${live.mode === "off" && live.entityId ? `frost ${frost}°` : live.entityId ? esc(MODE_WORD[live.mode] || live.mode) : "not started"}</div>`;
+        next = "no schedule";
+        chips = this._chips(live, heat);
+      }
       return `<div class="rrow" role="link" tabindex="0" aria-label="Open ${esc(room.name)}" data-act="open-room" data-v="${esc(room.id)}" data-room="${esc(room.id)}">
-        <div style="min-width:0"><div class="nm">${esc(room.name)}</div><div class="small">${esc(live.doing)}</div></div>
-        <div><span class="read">${deg(live.temperature)}</span><div class="small">${esc(live.temperature == null ? "no reading" : hum)}</div></div>
+        <div style="min-width:0"><div class="nm">${esc(room.name)}</div>${area ? `<div class="small">${esc(area)}</div>` : ""}</div>
+        <div><span class="read">${hasSensor ? deg(live.temperature) : "—"}</span><div class="small">${!hasSensor ? "no sensor" : live.temperature == null ? "no reading" : "1 sensor"}</div></div>
         <div class="c-target" data-act="noop">${target}</div>
-        <div class="c-mode" data-act="noop">${this._modeDd(room, live)}</div>
+        <div class="c-heat chips">${chips}</div>
+        <div class="c-next small">${esc(next)}</div>
         <span class="chev" aria-hidden="true">›</span></div>`;
     }).join("");
-    return `<main><section><div class="sl">Rooms <span class="est">· ${calling ? `${calling} calling for heat` : "nothing calling for heat"}</span></div>
-      <div class="band rlist"><div class="rh lbl"><span>Room</span><span>Now</span><span class="c-target">Target</span><span>Mode</span><span></span></div>${rows}</div></section></main>`;
+    sections.push(`<section><div class="sl">Rooms <span class="est">· ${calling.length ? `${calling.length} calling for heat` : "nothing calling for heat"}</span></div>
+      <div class="band rlist"><div class="rh lbl"><span>Room</span><span>Now</span><span class="c-target">Target</span><span>Heating it now</span><span class="c-next">Next change</span><span></span></div>${rows}</div></section>`);
+
+    sections.push(this._boilerList(calling.map((x) => x.room.name)));
+    return `<main>${sections.join("")}</main>`;
+  }
+
+  _houseModeSection(house, hmode) {
+    const T = Number(this._awayT ?? house.away_temperature ?? 17);
+    const until = house.away_until ? new Date(house.away_until) : null;
+    const sub = hmode === "away" ? `Away until ${until ? `${dayLabel(until)} · ${hhmm(until)}` : "you change it"} · every room at ${plainT(T)} °C`
+      : hmode === "off" ? "Heating is off in every room. Frost protection still applies."
+        : "Each room keeps its own target.";
+    const err = (f) => (this._hmErr?.field === f ? this._hmErr.msg : "");
+    const seg = `<div class="seg" role="group" aria-label="House mode">${[["schedule", "Schedule"], ["away", "Away"], ["off", "Off"]].map(([k, label]) =>
+      `<button type="button" class="${hmode === k ? "on" : ""}" aria-pressed="${hmode === k}" data-act="hm" data-v="${k}">${label}</button>`).join("")}</div>`;
+    const tInput = `<input class="inp num n" type="number" inputmode="decimal" step="0.5" min="5" max="25" data-hm="away_temperature" value="${T.toFixed(1)}" aria-label="Away temperature">`;
+    const away = hmode === "away" ? `<div class="row tall"><div class="hmf">
+        <div class="inpu"><span class="small">Until</span><input class="inp${err("away_until") ? " err" : ""}" type="datetime-local" data-hm="away_until" value="${until ? inputLocal(until) : ""}" aria-label="Away until">${ferrHtml(err("away_until"))}</div>
+        <div class="inpu"><span class="small">Every room at</span>${stepperHtml(tInput, { min: 5, max: 25, value: T, err: err("away_temperature") })}<span class="small">°C</span>${ferrHtml(err("away_temperature"))}</div>
+        <span class="small">Frost protection still applies. Each room goes back to its own target at the end.</span>
+      </div></div>` : "";
+    const modeErr = err("mode") ? `<div class="row">${ferrHtml(err("mode"))}</div>` : "";
+    return `<section><div class="sl">House mode</div><div class="band hm">
+      <div class="row tall"><div class="grow"><div>All rooms</div><div class="sub">${esc(sub)}</div></div>${seg}</div>${modeErr}${away}</div></section>`;
+  }
+
+  _boilerList(callingNames) {
+    const head = `<div class="sl">From Boiler</div>`;
+    const st = this._feedState("boiler");
+    if (st === "not-linked") return `<section>${head}${this._notLinked("boiler", "Link Boiler so rooms can ask it for heat and set the flow temperature.")}</section>`;
+    if (st === "waiting") return `<section>${head}<div class="band"><div class="empty">Reading the boiler…</div></div></section>`;
+    const b = this._feed("boiler");
+    const c = b.control || {};
+    const now = b.now || {};
+    const requests = b.requests || [];
+    const win = requests.find((r) => r.winner);
+    const [word, cls] = CONTROL[c.state] || [c.state || "—", "status offline"];
+    const status = now.status ? [now.status.code, now.status.label].filter(Boolean).join(" · ") : "no status";
+    return `<section>${head}<div class="grid g4">
+      <div class="cell"><span class="lbl">Flow sent</span><span class="read">${c.flow_sent == null ? "—" : `${Math.round(c.flow_sent)}<span class="unit">°C</span>`}</span><span class="small">${esc(win ? `highest request · ${win.label}` : requests.length ? "highest request" : "nothing asking")}</span></div>
+      <div class="cell"><span class="lbl">Rooms calling</span><span class="read">${callingNames.length}</span><span class="small">${esc(callingNames.join(", ") || "none")}</span></div>
+      <div class="cell"><span class="lbl">Burner</span><span class="read">${now.flame ? `On${typeof now.modulation === "number" ? `<span class="unit">· ${Math.round(now.modulation)} %</span>` : ""}` : "Off"}</span><span class="small">${esc(status)}</span></div>
+      <div class="cell"><span class="lbl">Control</span><span class="${cls}" style="align-self:flex-start">${esc(word)}</span><span class="small" id="boiler-ago">${esc(this._agoText())}</span></div>
+    </div></section>`;
   }
 
   // ---- a room · Now -------------------------------------------------------------------------------
@@ -1219,19 +1698,136 @@ class RoomThermostatPage extends HTMLElement {
     const room = this._room(this._s.route.id);
     if (!room) return this._missing();
     const live = this.liveOf(room);
+    const heat = this.heatOf(room);
+    const house = this._house || {};
+    const hasSensor = Boolean(room.temperature_sensor);
+    const problems = this.problemsOf(room);
+    const sections = [];
+
+    const notices = problems.filter((p) => p.severity === "critical" || p.severity === "warning");
+    if (notices.length) {
+      sections.push(`<div class="band">${notices.map((p) => {
+        const c = p.severity === "critical" ? "crit" : "warn";
+        return `<div class="row tall notice ${c}"><div class="grow"><div>${esc(p.title)}</div>${p.detail ? `<div class="sub">${esc(p.detail)}</div>` : ""}</div><span class="status ${c}">${SEV[p.severity][0]}</span></div>`;
+      }).join("")}</div>`);
+    }
+
+    const T = Number(house.away_temperature ?? 17);
+    const until = house.away_until ? new Date(house.away_until) : null;
+    const underTarget = live.houseMode === "off" ? "Heating is off in every room"
+      : live.houseMode === "away" ? `Away · every room at ${plainT(T)} °C${until ? ` until ${DAYS[until.getDay()]} ${hhmm(until)}` : ""}`
+        : "No schedule";
     const canSet = live.entityId && live.target != null && live.mode !== "off";
-    const target = canSet
-      ? `<div class="stepper"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower target">−</button><span class="v">${number(live.target)} °C</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise target">+</button></div>`
-      : `<span class="read">—</span><span class="small">${live.mode === "off" ? "The room is off" : "No target in this mode"}</span>`;
-    const sensor = room.temperature_sensor ? this._entityName(room.temperature_sensor) : "No sensor";
-    const humSensor = room.humidity_sensor ? this._entityName(room.humidity_sensor) : "No humidity sensor";
-    return `<main><section><div class="sl">${esc(room.name)} now<button class="btn sm quiet" data-act="room-history" data-v="${esc(room.id)}">See it in the house history</button></div>
+    const target = !hasSensor
+      ? `<span class="read">—</span><span class="small">Add a sensor to give this room its own target</span>`
+      : canSet
+        ? `<div class="stepper"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower target">−</button><span class="v">${number(live.target)} °C</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise target">+</button></div><span class="small">${esc(underTarget)}</span>`
+        : `<span class="read">—</span><span class="small">${live.mode === "off" ? "The room is off" : "No target in this mode"}</span>`;
+    const rate = hasSensor
+      ? `<span class="small ilbl">${esc(this._rates[room.id] || "Measuring the rate…")}${this._info("rate", RATE_INFO[0], RATE_INFO[1])}</span>` : "";
+    sections.push(`<section><div class="sl">${esc(room.name)} now<button class="btn sm quiet" data-act="room-history" data-v="${esc(room.id)}">See it in the house history</button></div>
       <div class="grid g4">
-        <div class="cell"><span class="lbl">Room</span><span class="huge">${live.temperature == null ? "—" : number(live.temperature)}${live.temperature == null ? "" : `<span class="unit" style="font-size:20px">°C</span>`}</span><span class="small" title="${esc(room.temperature_sensor || "")}">${esc(live.temperature == null ? "No reading" : sensor)}</span></div>
+        <div class="cell"><span class="lbl">Room</span><span class="huge">${live.temperature == null ? "—" : number(live.temperature)}${live.temperature == null ? "" : `<span class="unit" style="font-size:20px">°C</span>`}</span><span class="small" title="${esc(room.temperature_sensor || "")}">${!hasSensor ? "No sensor" : live.temperature == null ? "1 sensor · no reading" : "1 sensor"}</span>${rate}</div>
         <div class="cell"><span class="lbl">Target</span>${target}</div>
         <div class="cell"><span class="lbl">Mode</span><div style="align-self:flex-start;max-width:100%">${this._modeDd(room, live)}</div><span class="small">${esc(live.doing)}</span></div>
-        <div class="cell"><span class="lbl">Humidity</span><span class="read">${live.humidity == null ? "—" : `${Math.round(live.humidity)} %`}</span><span class="small" title="${esc(room.humidity_sensor || "")}">${esc(humSensor)}</span></div>
-      </div></section></main>`;
+        <div class="cell"><span class="lbl">Humidity</span><span class="read">${live.humidity == null ? "—" : `${Math.round(live.humidity)} %`}</span><span class="small id">${esc(room.humidity_sensor || "No humidity sensor")}</span></div>
+      </div></section>`);
+
+    sections.push(`<div class="split">
+      <section><div class="sl">Heat sources</div><div class="band">${this._sourceRows(room, live, heat)}</div></section>
+      <section><div class="sl">Today's schedule</div><div class="band"><div class="row tall"><div class="grow"><div>No schedule</div><div class="sub">The room keeps its target until you change it.</div></div></div></div></section>
+    </div>`);
+
+    sections.push(`<div class="split">${this._ufhRoom(room, heat)}${this._boilerRoom(room, live)}</div>`);
+
+    sections.push(`<section><div class="sl">Diagnostics <span class="est">· each is also a problem sensor in Home Assistant</span></div><div class="band">${problems.length
+      ? problems.map((p) => this._problemRow(p)).join("")
+      : `<div class="row tall"><div class="grow"><div>No problems</div><div class="sub">Sensors and humidity are checked every minute.</div></div></div>`}</div></section>`);
+    return `<main>${sections.join("")}</main>`;
+  }
+
+  _sourceRows(room, live, heat) {
+    const heating = live.heatingSeason;
+    const pill = (on, word) => `<span class="status ${on ? "waiting" : "offline"}">${word}</span>`;
+    const row = (dot, name, detail, p) => `<div class="row tall"><span class="sw box" style="${dot}"></span><div class="grow"><div>${esc(name)}</div><div class="sub">${esc(detail)}</div></div>${p}</div>`;
+    const since = (on, d) => `${on ? "Open" : "Closed"}${d ? ` since ${clockOf(d)}` : ""}`;
+    const idle = "Idle — heating is out of season";
+    const out = [];
+    if (heat.floor) {
+      const f = heat.floor;
+      const sh = f.sharedLoop;
+      const name = sh
+        ? `Floor · ${f.nums.length > 1 ? loopsLabel(f.nums) : `loop ${sh.n}`} — shared with ${sh.rooms.filter((m) => m.id !== room.id).map((m) => m.name).join(", ")}`
+        : f.nums.length > 1 ? `Floor · ${loopsLabel(f.nums)} · open together` : this._floorWord(f);
+      const names = f.loops.map((l) => l.name).filter((n) => n && !/^loop\s*\d+$/i.test(String(n).trim()));
+      const on = heating && f.on;
+      out.push(row(FLOOR, name, heating ? since(f.on, f.since) + (names.length ? ` · ${names.join(", ")}` : "") : idle, pill(on, on ? "Open" : "Closed")));
+    }
+    if (heat.rads) {
+      const r = heat.rads;
+      const on = heating && r.on;
+      out.push(row(RAD, r.ids.length === 1 ? "Radiator · 1 valve" : `Radiators · ${r.ids.length} valves`, heating ? since(r.on, r.since) : idle, pill(on, on ? "Open" : "Closed")));
+    }
+    if (heat.ac) {
+      const a = heat.ac;
+      if (a.boost) {
+        const on = heating && a.on;
+        out.push(row(AC, "Air conditioner · boost", heating ? (a.on ? "Boosting" : "Idle") : idle, pill(on, on ? "Boosting" : "Ready")));
+      } else {
+        out.push(row(AC, "Air conditioner", "Not used for heat in this room", pill(false, "Not for heat")));
+      }
+    }
+    return out.join("") || `<div class="row tall"><div class="grow"><div>Nothing heats this room yet</div><div class="sub">Add a heater or an air conditioner in Settings.</div></div></div>`;
+  }
+
+  _ufhRoom(room, heat) {
+    const head = `<div class="sl">From Underfloor heating</div>`;
+    const st = this._feedState("ufh");
+    if (st === "not-linked") return `<section>${head}${this._notLinked("ufh", "Link Underfloor heating to pick this room's loops by name and see their temperatures.")}</section>`;
+    if (st === "waiting") return `<section>${head}<div class="band"><div class="empty">Reading underfloor heating…</div></div></section>`;
+    const u = this._feed("ufh");
+    const loops = (heat.floor?.loops || []).filter((l) => !l.own);
+    if (!loops.length) return `<section>${head}<div class="notlinked">This room has no floor loop.</div></section>`;
+    const m = u.manifold || {};
+    const rows = loops.map((l) => {
+      const open = ["open", "opening"].includes(l.valve);
+      const nm = `Loop ${l.n}${l.name && !/^loop\s*\d+$/i.test(String(l.name).trim()) ? ` · ${l.name}` : ""}`;
+      return `<div class="lrow"><div>${esc(nm)}${open && typeof l.flow === "number" ? `<span class="small"> · ${number(l.flow)} l/min</span>` : ""}</div><div class="small">${open ? `supply ${number(m.supply)} · return ${number(m.return)}` : "closed"}</div><span class="status ${open ? "waiting" : "offline"}">${open ? "Open" : "Closed"}</span></div>`;
+    });
+    rows.push(`<div class="row"><div class="grow small">Supply and return are measured at the manifold.</div></div>`);
+    const sh = loops.find((l) => (l.rooms || []).length > 1);
+    if (sh) {
+      const margin = u.shared?.[String(sh.n)]?.margin;
+      rows.push(`<div class="lrow lhead"><span class="lbl">Rooms on loop ${sh.n}</span><span class="lbl">Now → target</span><span class="lbl">Role</span></div>`);
+      for (const x of sh.rooms) {
+        const [word, cls] = x.role === "opens" ? ["Opens", "waiting"] : x.role === "closes" ? ["Closes", "online"] : ["Takes part", "offline"];
+        const temps = typeof x.temperature !== "number" ? "no sensor" : `${number(x.temperature)}° → ${typeof x.target === "number" ? `${number(x.target)}°` : "no target"}`;
+        rows.push(`<div class="lrow"><div>${esc(x.name || x.id)}${x.id === room.id ? `<span class="small"> · this room</span>` : ""}</div><div class="small">${esc(temps)}</div><span class="status ${cls}">${word}</span></div>`);
+      }
+      rows.push(`<div class="row tall"><div class="grow small">The coldest room opens the loop. It closes when that room reaches target, or when any room is more than ${number(margin ?? 1.5)}&nbsp;°C over its own target.</div></div>`);
+    }
+    return `<section>${head}<div class="band">${rows.join("")}</div></section>`;
+  }
+
+  _boilerRoom(room, live) {
+    const head = `<div class="sl">From Boiler</div>`;
+    const st = this._feedState("boiler");
+    if (st === "not-linked") return `<section>${head}${this._notLinked("boiler", "Link Boiler so this room can ask it for heat.")}</section>`;
+    if (st === "waiting") return `<section>${head}<div class="band"><div class="empty">Reading the boiler…</div></div></section>`;
+    const b = this._feed("boiler");
+    const req = (b.requests || []).find((r) => r.source === `room_thermostat.${room.id}` || r.source === `room_thermostat.${room.id}_floor`);
+    const flow = b.control?.flow_sent;
+    const idleWhy = live.houseMode === "off" || live.mode === "off" ? "Heating is off."
+      : !live.heatingSeason ? "Heating is out of season."
+        : !["heat", "heat_cool"].includes(live.mode) ? "The room is not set to heat." : "The room is at target.";
+    const sub = req
+      ? [typeof req.flow === "number" ? `${Math.round(req.flow)} °C` : null, req.kind === "floor" ? "floor minimum" : "radiators", "renewed every minute"].filter(Boolean).join(" · ")
+      : idleWhy;
+    const pill = req ? `<span class="status waiting">${req.winner ? "Winning" : "Sent"}</span>` : `<span class="status offline">Idle</span>`;
+    return `<section>${head}<div class="band">
+      <div class="row tall"><div class="grow"><div>${req ? "Asking the boiler for heat" : "Not asking for heat"}</div><div class="sub">${esc(sub)}</div></div>${pill}</div>
+      <div class="row"><div class="grow small">Flow the boiler is sending</div><div class="val">${flow == null ? "—" : `${Math.round(flow)} °C`}</div></div>
+    </div></section>`;
   }
 
   // ---- a room · Settings --------------------------------------------------------------------------

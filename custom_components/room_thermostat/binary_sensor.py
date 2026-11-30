@@ -19,7 +19,9 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from dataclasses import asdict
+
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
@@ -37,7 +39,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from . import entry_type
+from . import entry_type, problems
 from .control import damp, in_season, settled
 from .model import House
 from .store import RoomStore
@@ -61,6 +63,8 @@ from .const import (
 # The loop is driven by the source reporting, but the average has to keep
 # integrating while a quiet source says nothing.
 TICK = timedelta(seconds=30)
+PROBLEM_TICK = timedelta(seconds=60)
+HUMIDITY_TICK = timedelta(minutes=30)
 
 
 async def async_setup_entry(
@@ -71,22 +75,124 @@ async def async_setup_entry(
     async_add_entities([HeatingSeason(entry), CoolingSeason(entry)])
 
     store: RoomStore = hass.data[DOMAIN]["store"]
-    known: dict[str, HeatDemand] = {}
+    known: dict[str, list[BinarySensorEntity]] = {}
 
     @callback
     def _sync() -> None:
         wanted = {room.id for room in store.rooms}
-        added = [HeatDemand(hass, room_id) for room_id in wanted - known.keys()]
-        for entity in added:
-            known[entity.room_id] = entity
+        added = []
+        for room_id in wanted - known.keys():
+            known[room_id] = [HeatDemand(hass, room_id), RoomProblem(hass, room_id)]
+            added.extend(known[room_id])
         if added:
             async_add_entities(added)
         for room_id in list(known.keys() - wanted):
-            entity = known.pop(room_id)
-            hass.async_create_task(entity.async_remove(force_remove=True))
+            for entity in known.pop(room_id):
+                hass.async_create_task(entity.async_remove(force_remove=True))
 
     _sync()
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_ROOMS, _sync))
+
+
+class RoomProblem(BinarySensorEntity):
+    """On while a room has a critical or warning problem; every problem, info
+    included, is in the `problems` attribute for the page."""
+
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, hass: HomeAssistant, room_id: str) -> None:
+        self.hass = hass
+        self.room_id = room_id
+        room = hass.data[DOMAIN]["store"].room(room_id)
+        self._attr_unique_id = f"{room_id}_problem"
+        self._attr_name = f"{room.name} problem"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, room_id)}, name=room.name,
+                                            manufacturer="Room Thermostat")
+        self._problems: list[problems.Problem] = []
+        self._humidity: list[problems.Problem] = []
+        self._started = dt_util.utcnow().timestamp()
+
+    @property
+    def is_on(self) -> bool:
+        return any(p.severity in ("critical", "warning") for p in self._problems)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"room_id": self.room_id, "problems": [asdict(p) for p in self._problems]}
+
+    def _check(self) -> list[problems.Problem]:
+        room = self.hass.data[DOMAIN]["store"].room(self.room_id)
+        if room is None:
+            return []
+        now = dt_util.utcnow().timestamp()
+        # An entity with no state yet (its integration still loading after a
+        # restart) gets the same 5 min grace as one that went unavailable,
+        # counted from when this sensor started.
+        state = self.hass.states.get(room.temperature_sensor) if room.temperature_sensor else None
+        if state is None:
+            reading = problems.Reading("unavailable", self._started, self._started) if room.temperature_sensor else None
+        else:
+            reading = problems.Reading(state.state, state.last_changed.timestamp(),
+                                       getattr(state, "last_reported", state.last_updated).timestamp())
+        devices = []
+        for entity_id, kind in [*((h, "heater") for h in room.heaters),
+                                *(((room.cooler, "cooler"),) if room.cooler else ())]:
+            st = self.hass.states.get(entity_id)
+            name = (st.attributes.get("friendly_name") if st else None) or entity_id
+            devices.append(problems.Device(entity_id, name, kind, st.state if st else "unavailable",
+                                           st.last_changed.timestamp() if st else self._started))
+        return problems.room_problems(reading, devices, self._humidity, now)
+
+    @callback
+    def _refresh(self, _now=None) -> None:
+        store = self.hass.data.get(DOMAIN, {}).get("store")
+        if store is None or store.room(self.room_id) is None:
+            return
+        self._problems = self._check()
+        self.async_write_ha_state()
+
+    async def _read_humidity(self, _now=None) -> None:
+        store = self.hass.data.get(DOMAIN, {}).get("store")
+        room = store.room(self.room_id) if store else None
+        if room is None or not room.humidity_sensor or "recorder" not in self.hass.config.components:
+            self._humidity = []
+            return
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.history import state_changes_during_period
+
+        end = dt_util.utcnow()
+        start = end - timedelta(hours=24)
+        changes = await get_instance(self.hass).async_add_executor_job(
+            state_changes_during_period, self.hass, start, end, room.humidity_sensor, True, False, None, True)
+        points = []
+        for st in changes.get(room.humidity_sensor, []):
+            try:
+                value = float(st.state)
+            except ValueError:
+                value = None
+            points.append((st.last_updated.timestamp(), value))
+        self._humidity = problems.humidity_problems(points, start.timestamp(), end.timestamp(), _when)
+        self._refresh()
+
+    async def async_added_to_hass(self) -> None:
+        self._problems = self._check()
+        self.async_on_remove(async_track_time_interval(self.hass, self._refresh, PROBLEM_TICK))
+        self.async_on_remove(async_track_time_interval(self.hass, self._read_humidity, HUMIDITY_TICK))
+        task = self.hass.async_create_background_task(self._read_humidity(), f"{self.entity_id} humidity")
+        self.async_on_remove(task.cancel)
+
+
+def _when(start: float, end: float) -> str:
+    """A stretch of time as the page says it: "yesterday 21:00–00:20", "since 21:00"."""
+    now = dt_util.now()
+    a = dt_util.as_local(dt_util.utc_from_timestamp(start))
+    b = dt_util.as_local(dt_util.utc_from_timestamp(end))
+    day = "" if a.date() == now.date() else "yesterday " if (now.date() - a.date()).days == 1 else a.strftime("%a ")
+    if now.timestamp() - end < 120:
+        return f"{day}since {a:%H:%M}".strip()
+    return f"{day}{a:%H:%M}–{b:%H:%M}".strip()
 
 
 class HeatDemand(BinarySensorEntity):

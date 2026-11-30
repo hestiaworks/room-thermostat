@@ -8,6 +8,7 @@ describing one badly is something that can be checked without a running house.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from dataclasses import asdict, dataclass, fields
 from typing import Any
 
@@ -115,6 +116,10 @@ class House:
     boiler_link: dict[str, str] | None = None
     # The linked underfloor heating, the same shape.
     ufh_link: dict[str, str] | None = None
+    # House mode (house_mode.py): schedule | away | off.
+    mode: str = "schedule"
+    away_until: str | None = None  # ISO 8601 with offset
+    away_temperature: float = 17.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> House:
@@ -248,11 +253,24 @@ _HOUSE_NUMBERS = {
     "cool_limit_hysteresis": (0, 10, "The cooling season margin"),
     "heat_override": (0, 15, "How far below target a room heats anyway"),
     "cool_override": (0, 15, "How far above target a room cools anyway"),
+    "away_temperature": (5, 25, "The away temperature"),
 }
 
 
-def house_refusal(data: dict[str, Any]) -> tuple[str, str] | None:
-    """The first thing wrong with the house's settings, as (field, sentence)."""
+def house_refusal(data: dict[str, Any], now: datetime | None = None) -> tuple[str, str] | None:
+    """The first thing wrong with the house's settings, as (field, sentence).
+
+    `now` is given when the away time is being set: only then must it lie ahead.
+    """
+    from .house_mode import MODES, parse_time
+
+    if data.get("mode", "schedule") not in MODES:
+        return "mode", "Choose Schedule, Away or Off."
+    until = data.get("away_until")
+    if until is not None and parse_time(until) is None:
+        return "away_until", "Pick a date and time."
+    if data.get("mode") == "away" and now is not None and (until is None or parse_time(until) <= now):
+        return "away_until", "Pick a time in the future."
     source = data.get("outdoor_sensor")
     if source is not None and (
         not isinstance(source, str)

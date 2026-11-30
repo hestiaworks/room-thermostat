@@ -1,9 +1,12 @@
 /**
  * A house to draw, with no Home Assistant behind it, for tools/preview/preview.mjs.
  *
- * Three rooms — one out of season, one heating, one cooling — and enough
- * history for both charts, because a chart with no data looks fine and a
- * chart with real data is where the layout falls over.
+ * Five rooms — a floor room on four loops, a radiator room with AC boost, a
+ * room cooling, and two rooms sharing one floor loop — with the boiler and
+ * underfloor heating both linked and pushing, one critical and one info
+ * problem, and enough history for both charts, because a chart with no data
+ * looks fine and a chart with real data is where the layout falls over.
+ * window.PREVIEW_UNLINKED = true before this script drops both links.
  *
  * A plain script, not a module: it sets window.PREVIEW_HASS, the same shape
  * the boiler and underfloor heating previews use, so one set of tools drives
@@ -16,14 +19,16 @@ const ROOMS = [
     id: "living-room", name: "Living Room",
     temperature_sensor: "sensor.living_room_temp",
     humidity_sensor: "sensor.living_room_humidity",
-    cooler: "climate.living_room_ac", heaters: [], inverted_heaters: [],
+    cooler: "climate.living_room_ac", inverted_heaters: [],
+    heaters: ["switch.under_floor_heating_relay_1", "switch.under_floor_heating_relay_2",
+      "switch.under_floor_heating_relay_3", "switch.under_floor_heating_relay_4"],
     visible_controls: ["fan_mode", "swing_mode", "swing_horizontal_mode", "preset_mode"],
     cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
     cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5,
     cool_min_on: 900, cool_min_off: 900,
     heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.3,
     heat_min_on: 300, heat_min_off: 300,
-    valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
+    valve_travel: 180, allow_ac_heat: true, frost_temperature: 5,
   },
   {
     id: "bedroom", name: "Bedroom",
@@ -35,7 +40,7 @@ const ROOMS = [
     cool_min_on: 900, cool_min_off: 900,
     heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.3,
     heat_min_on: 300, heat_min_off: 300,
-    valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
+    valve_travel: 180, allow_ac_heat: true, frost_temperature: 5,
   },
   {
     id: "office", name: "Office Thermostat",
@@ -49,13 +54,25 @@ const ROOMS = [
     heat_min_on: 300, heat_min_off: 300,
     valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
   },
+  ...[["hall", "Hall", "sensor.hall_temp", "sensor.hall_humidity"], ["utility", "Utility Room", "sensor.utility_temp", null]].map(([id, name, temp, hum]) => ({
+    id, name, temperature_sensor: temp, humidity_sensor: hum, cooler: null,
+    heaters: ["switch.under_floor_heating_relay_5"], inverted_heaters: [], visible_controls: [],
+    cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
+    cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5, cool_min_on: 900, cool_min_off: 900,
+    heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.5, heat_min_on: 300, heat_min_off: 300,
+    valve_travel: 180, allow_ac_heat: false, frost_temperature: 7,
+  })),
 ];
 
 const HOUSE = {
   outdoor_sensor: "weather.forecast_home", damping_hours: 30,
   season_dwell_hours: 6, heat_limit: 16, heat_limit_hysteresis: 1,
   cool_limit: 15, cool_limit_hysteresis: 1, heat_override: 4, cool_override: 4,
+  boiler_link: window.PREVIEW_UNLINKED ? null : { entry_id: "boiler-entry", version: "0.1.11" },
+  ufh_link: window.PREVIEW_UNLINKED ? null : { entry_id: "ufh-entry", version: "0.4.0" },
+  mode: "schedule", away_until: null, away_temperature: 17,
 };
+const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 
 const climate = (entityId, name, roomId, extra) => [entityId, {
   entity_id: entityId,
@@ -66,8 +83,16 @@ const climate = (entityId, name, roomId, extra) => [entityId, {
     temperature: extra.target, hvac_action: extra.action,
     hvac_modes: extra.modes || ["off", "heat", "cool", "dry", "fan_only", "heat_cool"],
     heating_season: extra.heatingSeason, cooling_season: true,
+    heat_demand: extra.action === "heating", house_mode: "schedule", effective_target: extra.target,
     min_temp: 16, max_temp: 30,
   },
+}];
+
+/** A room's problem sensor, as the backend writes it: titles without the room's name. */
+const problemSensor = (roomId, problems) => [`binary_sensor.${roomId.replace("-", "_")}_problem`, {
+  entity_id: `binary_sensor.${roomId.replace("-", "_")}_problem`,
+  state: problems.some((p) => p.severity !== "info") ? "on" : "off",
+  attributes: { friendly_name: `${roomId} problem`, device_class: "problem", room_id: roomId, problems },
 }];
 
 /** A few of the house's own entities, so the pickers have something to find. */
@@ -79,23 +104,43 @@ const SOURCES = [
   ["sensor.office_temp", "Office Temp", { device_class: "temperature" }, "22.1"],
   ["sensor.hall_temp", "Hall Temp", { device_class: "temperature" }, "20.2"],
   ["climate.living_room_ac", "Living Room AC", {}, "cool"],
-  ["climate.bedroom_ac", "Bedroom AC", {}, "off"],
+  ["climate.bedroom_ac", "Bedroom AC", { hvac_action: "heating" }, "heat"],
   ["climate.office_ac", "Office AC", {}, "cool"],
-  ["valve.bedroom", "Bedroom Radiator", {}, "closed"],
-  ["valve.office", "Office Radiator", {}, "open"],
+  ["valve.bedroom", "Bedroom Radiator", {}, "open"],
+  ["valve.office", "Office Radiator", {}, "closed"],
+  ["sensor.hall_humidity", "Hall Humidity", { device_class: "humidity" }, "74"],
+  ["sensor.utility_temp", "Utility Room Temp", { device_class: "temperature" }, "20.6"],
+  ...[1, 2, 3, 4, 5].map((n) => [`switch.under_floor_heating_relay_${n}`, `Floor relay ${n}`, {}, "on"]),
   ["switch.hall_floor", "Hall Floor Loop", {}, "off"],
   ["weather.forecast_home", "Forecast Home", { temperature: 19.4, temperature_unit: "°C" }, "cloudy"],
 ];
 
 const STATES = Object.fromEntries([
   ...SOURCES.map(([entityId, name, attributes, state]) => [entityId, {
-    entity_id: entityId, state,
+    entity_id: entityId, state, last_changed: ago(entityId.startsWith("switch.") ? 190 : entityId.startsWith("valve.") ? 40 : 3),
     attributes: { friendly_name: name, ...attributes },
   }]),
   climate("climate.living_room_thermostat", "Living Room", "living-room", {
     mode: "heat", temperature: 21.4, humidity: 48, target: 22,
-    action: "idle", heatingSeason: false,
+    action: "heating", heatingSeason: true,
   }),
+  climate("climate.hall_thermostat", "Hall", "hall", {
+    mode: "heat", temperature: 18.2, humidity: 74, target: 19, action: "heating", heatingSeason: true,
+  }),
+  climate("climate.utility_thermostat", "Utility Room", "utility", {
+    mode: "heat", temperature: 20.6, humidity: undefined, target: 20, action: "idle", heatingSeason: true,
+  }),
+  problemSensor("office", [{
+    key: "sensor_silent", severity: "critical", title: "Temperature sensor silent for 1 h 42 min",
+    detail: "No reading from the room's sensor. Its valves hold their last safe state until it reports.",
+    since: Math.floor(Date.now() / 1000) - 102 * 60, when: null,
+  }]),
+  problemSensor("hall", [{
+    key: "humidity_high", severity: "info", title: "Humidity above 70 % for 3 h 20 min",
+    detail: "Moisture can condense on cold walls and windows. Air the room or run an extractor.",
+    since: null, when: "yesterday 21:00–00:20",
+  }]),
+  problemSensor("bedroom", []),
   climate("climate.bedroom_thermostat", "Bedroom", "bedroom", {
     mode: "heat", temperature: 19.8, humidity: 52, target: 21,
     action: "heating", heatingSeason: true,
@@ -107,16 +152,16 @@ const STATES = Object.fromEntries([
   }),
   ["binary_sensor.room_thermostat_heating_season", {
     entity_id: "binary_sensor.room_thermostat_heating_season",
-    state: "off", last_changed: new Date(Date.now() - 9 * 86400000).toISOString(),
+    state: "on", last_changed: new Date(Date.now() - 9 * 86400000).toISOString(),
     attributes: {
-      friendly_name: "Heating season", damped: 17.2, outdoor: 19.4,
+      friendly_name: "Heating season", damped: 9.4, outdoor: 7.8,
       limit: 16, hysteresis: 1, averaging_hours: 30, dwell_hours: 6,
     },
   }],
   ["binary_sensor.room_thermostat_cooling_season", {
     entity_id: "binary_sensor.room_thermostat_cooling_season",
-    state: "on",
-    attributes: { friendly_name: "Cooling season", outdoor: 19.4, limit: 15, hysteresis: 1 },
+    state: "off",
+    attributes: { friendly_name: "Cooling season", outdoor: 7.8, limit: 15, hysteresis: 1 },
   }],
   ["sensor.room_thermostat_outdoor_average", {
     entity_id: "sensor.room_thermostat_outdoor_average",
@@ -185,8 +230,75 @@ const answer = (message) => {
   }
   if (message.type === "room_thermostat/rooms/create") return { ...message.room, id: "new-room" };
   if (message.type === "room_thermostat/rooms/delete") return { deleted: message.room_id };
-  if (message.type === "room_thermostat/house/update") return { ...HOUSE, ...message.house };
+  if (message.type === "room_thermostat/house/update") {
+    const h = message.house;
+    if ("mode" in h && !["schedule", "away", "off"].includes(h.mode)) throw { code: "invalid:mode", message: "Choose Schedule, Away or Off." };
+    if (h.away_until != null && Date.parse(h.away_until) <= Date.now()) throw { code: "invalid:away_until", message: "Pick a time in the future." };
+    if (h.away_temperature != null && (h.away_temperature < 5 || h.away_temperature > 25)) throw { code: "invalid:away_temperature", message: "Every room at: 5–25 °C." };
+    Object.assign(HOUSE, h);
+    houseModeChanged();
+    return { ...HOUSE };
+  }
+  if (message.type === "history/history_during_period") return rateHistory(message);
+  if (message.type === "ebus_boiler/link") { HOUSE.boiler_link = { entry_id: "boiler-entry", version: "0.1.11" }; return { entry_id: "rt" }; }
+  if (message.type === "underfloor_heating/link") { HOUSE.ufh_link = { entry_id: "ufh-entry", version: "0.4.0" }; return { entry_id: "rt" }; }
   return {};
+};
+
+/** The climate attributes the backend sets when the house mode changes. */
+function houseModeChanged() {
+  for (const [id, st] of Object.entries(STATES)) {
+    if (!id.startsWith("climate.") || st.attributes.room_id === undefined) continue;
+    STATES[id] = { ...st, attributes: { ...st.attributes, house_mode: HOUSE.mode,
+      effective_target: HOUSE.mode === "off" ? null : HOUSE.mode === "away" ? HOUSE.away_temperature : st.attributes.temperature } };
+  }
+  const el = document.querySelector("room-thermostat-page, ha-panel-room-thermostat-page");
+  if (el) setTimeout(() => { el.hass = { ...window.PREVIEW_HASS, states: { ...STATES } }; }, 0);
+}
+
+/** The last hour of a room sensor, in the recorder's compressed shape. One room has too little to say. */
+function rateHistory(message) {
+  const id = message.entity_ids[0];
+  const now = Date.now() / 1000;
+  const slope = { "sensor.living_room_temp": 0.4, "sensor.bedroom_temp": 0.9, "sensor.office_temp": -0.3, "sensor.hall_temp": 0 }[id];
+  if (slope === undefined) return { [id]: [{ s: "20.6", a: {}, lu: now - 600 }] };
+  const base = Number(STATES[id]?.state || 20);
+  const pts = [];
+  for (let m = 45; m >= 0; m -= 5) pts.push({ s: (base - (slope * m) / 60 + (m % 10 ? 0.02 : -0.02)).toFixed(2), lu: now - m * 60 });
+  pts[0].a = {};
+  return { [id]: pts };
+}
+
+/** What the boiler and underfloor heating push on subscribe (their now_payload, trimmed to what the page reads). */
+const FEEDS = {
+  "ebus_boiler/subscribe": () => ({
+    now: { status: { code: "S.04", label: "heating", phase: "heating" }, flame: true, modulation: 38, flow: 41.5 },
+    control: { state: "controlled", enabled: true, last_sent_at: Date.now() / 1000 - 12, last_ok_at: Date.now() / 1000 - 12, flow_sent: 42 },
+    requests: [
+      { source: "room_thermostat.living-room_floor", kind: "floor", label: "Living Room floor", reason: "0.6 °C below target", flow: 42, winner: true },
+      { source: "room_thermostat.hall_floor", kind: "floor", label: "Hall floor", reason: "0.8 °C below target", flow: 42, winner: true },
+      { source: "room_thermostat.bedroom", kind: "radiator", label: "Bedroom", reason: "1.2 °C below target", flow: 40, winner: false },
+    ],
+  }),
+  "underfloor_heating/subscribe": () => {
+    const room = (id, role) => {
+      const st = Object.values(STATES).find((s) => s.attributes?.room_id === id && s.entity_id.startsWith("climate."));
+      return { id, name: st.attributes.friendly_name, temperature: st.attributes.current_temperature, target: st.attributes.temperature, role };
+    };
+    const loop = (n, name, rooms, valve = "open") => ({ n, name, relay: `switch.under_floor_heating_relay_${n}`, rooms, valve, flow: valve === "open" ? 1.9 : null });
+    return {
+      manifold: { supply: 38.4, return: 31.8 },
+      loops: [
+        loop(1, "Dining", [room("living-room", null)]),
+        loop(2, "Sofa", [room("living-room", null)]),
+        loop(3, "Island", [room("living-room", null)]),
+        loop(4, "Cooker", [room("living-room", null)]),
+        loop(5, "Loop 5", [room("hall", "opens"), room("utility", "closes"), { id: "storage", name: "Storage", temperature: null, target: null, role: null }]),
+      ],
+      shared: { 5: { opener: "hall", closer: "utility", margin: 1.5, why: "Hall is below target" } },
+      settings: { actuator_s: 180 },
+    };
+  },
 };
 
 window.PREVIEW_ROOMS = ROOMS;
@@ -206,6 +318,25 @@ window.PREVIEW_HASS = {
     if (el) el.hass = { ...window.PREVIEW_HASS, states: { ...STATES } };
     return {};
   },
-  connection: { subscribeEvents: async () => () => {} },
+  connection: {
+    subscribeEvents: async () => () => {},
+    // Like home-assistant-js-websocket: resolves to an unsubscribe once the command is accepted.
+    subscribeMessage: async (callback, message) => {
+      const feed = FEEDS[message.type];
+      const linked = message.type.startsWith("ebus") ? HOUSE.boiler_link : HOUSE.ufh_link;
+      if (!feed || !linked) throw { code: "unknown_command", message: "Unknown command." };
+      setTimeout(() => callback(feed()), 50);
+      const timer = setInterval(() => callback(feed()), 10000);
+      return () => clearInterval(timer);
+    },
+  },
+  // The registry, for the room's area.
+  areas: { ground: { area_id: "ground", name: "Ground floor" }, upstairs: { area_id: "upstairs", name: "Upstairs" } },
+  devices: { d1: { id: "d1", area_id: "upstairs" } },
+  entities: {
+    "climate.living_room_thermostat": { entity_id: "climate.living_room_thermostat", area_id: "ground" },
+    "climate.hall_thermostat": { entity_id: "climate.hall_thermostat", area_id: "ground" },
+    "climate.bedroom_thermostat": { entity_id: "climate.bedroom_thermostat", device_id: "d1" },
+  },
 };
 })();

@@ -154,7 +154,9 @@ async def ws_house(hass, connection, msg) -> None:
         connection.send_error(msg["id"], "not_configured", str(err))
         return
     # Judged as it will be saved, like a room: the page may send one field.
-    refusal = house_refusal({**store.house.to_dict(), **msg["house"]})
+    setting_away = "mode" in msg["house"] or "away_until" in msg["house"]
+    refusal = house_refusal({**store.house.to_dict(), **msg["house"]},
+                            now=dt_util.now() if setting_away else None)
     if refusal:
         _refuse(connection, msg["id"], refusal)
         return

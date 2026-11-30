@@ -3,11 +3,15 @@ conditioner and heating with something else."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ENTRY_TYPE,
@@ -19,6 +23,7 @@ from .const import (
 from .migration import async_migrate
 from . import websocket
 from .boiler_link import BoilerLink
+from .house_mode import away_is_over
 from .link_services import async_register_link_services
 from .page import async_register_page, async_setup_page_assets, async_unregister_page
 from .store import RoomStore
@@ -69,6 +74,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.async_on_unload(
             async_dispatcher_connect(hass, SIGNAL_ROOMS, _rooms_changed)
         )
+
+        async def _end_away(_now=None) -> None:
+            """Away ends on its own once its time has passed."""
+            if away_is_over(store.house, dt_util.now()):
+                await store.async_update_house({"mode": "schedule"})
+
+        entry.async_on_unload(async_track_time_interval(hass, _end_away, timedelta(seconds=30)))
+        await _end_away()
     await hass.config_entries.async_forward_entry_setups(entry, platforms(entry))
     # Editing the options changes the control loop's parameters, and the
     # simplest correct response is to rebuild the entities around them.
