@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 from .const import (
@@ -75,6 +75,10 @@ class Room:
     valve_travel: float = DEFAULT_VALVE_TRAVEL
     allow_ac_heat: bool = False
     frost_temperature: float = DEFAULT_FROST_TEMPERATURE
+    # {on, every_day, weekdays, weekend} (schedule.py). Left out of the hash: a dict cannot be.
+    schedule: dict[str, Any] = field(
+        default_factory=lambda: {"on": False, "every_day": True, "weekdays": [], "weekend": []},
+        hash=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Room:
@@ -90,6 +94,8 @@ class Room:
                 del known[key]
             else:
                 known[key] = tuple(known[key])
+        if "schedule" in known and not isinstance(known["schedule"], dict):
+            del known["schedule"]
         return cls(**known)
 
     def to_dict(self) -> dict[str, Any]:
@@ -213,6 +219,12 @@ def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
     problems = _ranged(data, _ROOM_NUMBERS)
     if problems:
         return problems
+    if "schedule" in data:
+        from .schedule import schedule_problem
+
+        words = schedule_problem(data["schedule"])
+        if words:
+            return {"schedule": words}
     for field, words in (
         ("allow_ac_heat", "Heat with the air conditioner"),
         ("offset_correction", "Correct the unit's setpoint"),

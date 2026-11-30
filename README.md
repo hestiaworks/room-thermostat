@@ -95,6 +95,18 @@ off; the entry itself is created by the integration and comes back if deleted.
 away from the air conditioners' exhaust. One in October afternoon sun reads
 40 °C, which drags the average up and holds the heating off on a cold day.
 
+## Schedules and Hold
+
+A room can follow a schedule: periods that each start at a time and set the
+heating target, one list for every day or one for Mon–Fri and one for Sat–Sun.
+At each period the target is set to its temperature.
+
+Changing the target by hand — on the page, a card or from an automation —
+holds it until the next change. `room_thermostat.hold` holds a temperature for
+a number of minutes (or until the next change), and `room_thermostat.end_hold`
+goes back to the schedule at once. A schedule sets the heating target only;
+cooling is left alone.
+
 ## House mode
 
 One choice for every room, on the Rooms page:

@@ -7,7 +7,7 @@ control.py, where it can be tested without a house.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from collections.abc import Callable
 from typing import Any
 
@@ -20,6 +20,10 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, UnitOfTemperature
 from homeassistant.core import Event, HomeAssistant, callback
+import voluptuous as vol
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
@@ -37,6 +41,7 @@ from homeassistant.util import dt as dt_util
 
 from . import control, seasons
 from .house_mode import house_request
+from .schedule import current as scheduled_now, next_change
 from .model import Room
 from .store import RoomStore
 from .const import (
@@ -128,6 +133,12 @@ async def async_setup_entry(
 
     _sync()
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_ROOMS, _sync))
+    platform = entity_platform.async_get_current_platform()
+    platform.async_register_entity_service(
+        "hold", {vol.Required("temperature"): vol.All(vol.Coerce(float), vol.Range(min=5, max=30)),
+                 vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=7 * 1440))},
+        "async_hold")
+    platform.async_register_entity_service("end_hold", None, "async_end_hold")
 
 
 def _number(hass: HomeAssistant, entity_id: str | None) -> float | None:
@@ -180,6 +191,10 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._frost = False
         self._retry: Callable[[], None] | None = None
         self._lost_since: float | None = None
+        # A target set by hand while the schedule runs: {"target", "until" (ISO)}.
+        self._hold: dict[str, Any] | None = None
+        # The (period start, temperature) last put into the target.
+        self._applied: tuple[datetime, float] | None = None
         # A device per room, so its thermostat and its demand sensor group
         # together and both take the room's name.
         self._attr_device_info = DeviceInfo(
@@ -334,6 +349,10 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             # The house mode, and the target the room is held to because of it.
             "house_mode": self.hass.data[DOMAIN]["store"].house.mode,
             "effective_target": self._effective_target,
+            "schedule_on": bool(self._room.schedule.get("on")),
+            "scheduled_target": (cur[0] if (cur := scheduled_now(self._room.schedule, dt_util.now())) else None),
+            "next_change": ({"at": nxt[0].isoformat(), "temp": nxt[1]} if (nxt := self._next_change()) else None),
+            "hold": dict(self._hold) if self._hold else None,
         }
 
     @property
@@ -385,6 +404,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         self._mode = hvac_mode
+        # A target set in another mode is not the schedule's: take it again.
+        self._applied = None
         await self._apply()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -394,6 +415,64 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             self._target_low = float(value)
         if (value := kwargs.get("target_temp_high")) is not None:
             self._target_high = float(value)
+        # Changed by hand while the schedule runs: held until the next change.
+        nxt = self._next_change()
+        if nxt is not None and self._heats_on_schedule():
+            self._hold = {"target": self._heating_target(), "until": nxt[0].isoformat()}
+        await self._apply()
+
+    # --- schedule and hold -------------------------------------------------
+
+    def _heats_on_schedule(self) -> bool:
+        """The schedule sets the heating target only; cooling is left alone."""
+        return self._mode in (HVACMode.HEAT, HVACMode.HEAT_COOL)
+
+    def _heating_target(self) -> float:
+        return self._target_low if self._mode == HVACMode.HEAT_COOL else self._target
+
+    def _set_heating_target(self, value: float) -> None:
+        if self._mode == HVACMode.HEAT_COOL:
+            self._target_low = value
+        else:
+            self._target = value
+
+    def _next_change(self) -> tuple[datetime, float] | None:
+        return next_change(self._room.schedule, dt_util.now())
+
+    def _follow_schedule(self) -> None:
+        """Put the scheduled temperature into the target at each change, unless held."""
+        now = dt_util.now()
+        if self._hold is not None:
+            until = dt_util.parse_datetime(self._hold["until"])
+            if until is None or until <= now:
+                self._hold = None
+                self._applied = None
+        cur = scheduled_now(self._room.schedule, now)
+        if cur is None:
+            self._hold = None
+            self._applied = None
+            return
+        if self._hold is not None or not self._heats_on_schedule():
+            return
+        temp, start = cur
+        if self._applied != (start, temp):
+            self._applied = (start, temp)
+            self._set_heating_target(temp)
+
+    async def async_hold(self, temperature: float, minutes: int | None = None) -> None:
+        nxt = self._next_change()
+        if nxt is None:
+            raise ServiceValidationError(f"{self._room.name} has no schedule to hold against.")
+        if not self._heats_on_schedule():
+            raise ServiceValidationError(f"{self._room.name} is not heating; a hold is a heating target.")
+        until = dt_util.now() + timedelta(minutes=minutes) if minutes else nxt[0]
+        self._set_heating_target(float(temperature))
+        self._hold = {"target": float(temperature), "until": until.isoformat()}
+        await self._apply()
+
+    async def async_end_hold(self) -> None:
+        self._hold = None
+        self._applied = None
         await self._apply()
 
     async def _forward(self, service: str, key: str, value: str) -> None:
@@ -467,6 +546,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
     async def _apply(self) -> None:
         now = dt_util.utcnow().timestamp()
+        self._follow_schedule()
         hvac_mode, target, low, high = self._request()
         decision = control.decide(
             self._config(),
@@ -679,6 +759,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             if last.state in self.hvac_modes:
                 self._mode = HVACMode(last.state)
             self._target = last.attributes.get("temperature") or self._target
+            hold = last.attributes.get("hold")
+            if isinstance(hold, dict) and isinstance(hold.get("target"), (int, float)) \
+                    and (until := dt_util.parse_datetime(str(hold.get("until")))) and until > dt_util.now():
+                self._hold = {"target": float(hold["target"]), "until": until.isoformat()}
+                if self._heats_on_schedule():
+                    self._set_heating_target(self._hold["target"])
 
         self._resubscribe()
         self.async_on_remove(lambda: self._unwatch())

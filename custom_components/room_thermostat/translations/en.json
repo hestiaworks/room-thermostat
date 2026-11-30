@@ -144,5 +144,53 @@
         "preset_mode": "Presets"
       }
     }
+  },
+  "services": {
+    "link": {
+      "name": "Link a module",
+      "description": "Used by the Boiler and Underfloor heating modules to link to Room Thermostat.",
+      "fields": {
+        "domain": {
+          "name": "Domain",
+          "description": "The module linking or unlinking."
+        },
+        "entry_id": {
+          "name": "Entry",
+          "description": "The linking module's config entry."
+        },
+        "version": {
+          "name": "Version",
+          "description": "The linking module's version."
+        }
+      }
+    },
+    "unlink": {
+      "name": "Unlink a module",
+      "description": "Used by the Boiler and Underfloor heating modules to unlink.",
+      "fields": {
+        "domain": {
+          "name": "Domain",
+          "description": "The module linking or unlinking."
+        }
+      }
+    },
+    "hold": {
+      "name": "Hold a temperature",
+      "description": "Keep a room at a temperature instead of its schedule, for a number of minutes or until the schedule next changes.",
+      "fields": {
+        "temperature": {
+          "name": "Temperature",
+          "description": "The temperature to hold."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long to hold. Leave empty to hold until the schedule next changes."
+        }
+      }
+    },
+    "end_hold": {
+      "name": "End hold",
+      "description": "Go back to the room's schedule now."
+    }
   }
 }

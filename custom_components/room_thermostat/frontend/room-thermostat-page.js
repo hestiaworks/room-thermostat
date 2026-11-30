@@ -203,6 +203,21 @@ button.chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .lrow > *{min-width:0}
 .lrow.lhead{min-height:32px;border-top:1px solid var(--line)}
 .small.ilbl{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* from the canvas: schedules and Hold */
+.ilbl{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.xax{display:flex;justify-content:space-between;margin:8px 0 0 34px;font:400 11px/1 Barlow;color:var(--muted)}
+.held{color:var(--accent-ink);display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap}
+.held button{background:none;border:0;padding:0;color:var(--accent-ink);font:600 13px/1.4 Barlow;cursor:pointer;text-decoration:underline}
+.held button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.sched{display:flex;height:22px;background:var(--raised)}
+.sched > div{display:flex;align-items:center;justify-content:center;font:600 10px/1 Barlow;color:var(--on-accent);overflow:hidden;white-space:nowrap;border-right:1px solid var(--surface)}
+.sched > div:last-child{border-right:0}
+.period{display:grid;grid-template-columns:110px auto minmax(0,1fr) 28px;gap:12px;align-items:center;padding:6px 16px}
+.period .inpu{flex-wrap:nowrap}
+.period > .small{overflow-wrap:anywhere}
+.period.lbl{padding-top:14px;padding-bottom:4px}
+.period input[type=text].inp{min-width:0}
+.holdrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 /* settings kit, shared by the Boiler, Underfloor heating and Room Thermostat pages */
 .save-state{font:400 13px/1.2 Barlow,sans-serif;color:var(--muted);white-space:nowrap}
 .save-state.dirty{color:var(--accent-ink)}
@@ -310,7 +325,8 @@ line.crosshair{stroke:var(--ink);stroke-width:1;opacity:.55}
  .rlist .rrow{grid-template-columns:minmax(0,1fr) auto 16px;row-gap:8px;padding:10px 16px}
  .rlist .rrow .c-next{display:none}
  .rlist .rrow .c-target{grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
- .rlist .rrow .c-target > .small{margin-top:0}
+ .rlist .rrow .c-target > .small,.rlist .rrow .held{margin-top:0}
+ .period{grid-template-columns:84px auto minmax(0,1fr) 28px;gap:8px}
  .rlist .rrow .c-heat{grid-column:1/-1;grid-row:3}
  .lrow{grid-template-columns:minmax(0,1fr) minmax(84px,auto)}
  .lrow > .small{grid-column:1/-1;grid-row:2}
@@ -438,8 +454,15 @@ const STRATEGIES = [["passthrough", "Pass-through"], ["gated", "Gating"]];
 const ROOM_COLOURS = ["#5FA8E8", "#6FCF7F", "#D08CB8", "#E8C15F", "#9A8CE8"];
 const LANE = { season: "#1C1408", band: "#242B33", deficit: "#3B1A16", ran: "#3A2510" };
 const SPANS = ["24h", "7d", "30d", "90d"];
+/** A room with no schedule yet (model.Room.schedule). */
+const SCHED_EMPTY = { on: false, every_day: true, weekdays: [], weekend: [] };
+/** The canvas's floor-setback explainer (INFO.setback). */
+const SETBACK_INFO = ["Setback on a heated floor", "A floor takes 2–5 hours to warm up again after it cools. A large night drop, such as 3 °C, will not recover by morning, and catching up costs more than it saved. Keep the night setback to about 1 °C, or none."];
+/** Hold durations, in the canvas's words; the value is minutes, or "next" for until the next change. */
+const HOLD_FOR = [["60", "for 1 h"], ["120", "for 2 h"], ["240", "for 4 h"], ["next", "until next change"]];
 /** A new room starts from the record's own defaults (model.Room). */
 const NEW_ROOM = {
+  schedule: SCHED_EMPTY,
   name: "", temperature_sensor: null, humidity_sensor: null, cooler: null, heaters: [], inverted_heaters: [],
   visible_controls: CONTROLS.map(([k]) => k), cooling_strategy: "gated", offset_correction: false, parked_setpoint: 17,
   cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5, cool_min_on: 900, cool_min_off: 900,
@@ -490,6 +513,87 @@ const loopsLabel = (nums) => {
   const n = [...new Set(nums)].sort((a, b) => a - b);
   if (n.length === 1) return `loop ${n[0]}`;
   return n[n.length - 1] - n[0] === n.length - 1 ? `loops ${n[0]}–${n[n.length - 1]}` : `loops ${n.join(", ")}`;
+};
+
+// ---- schedules: periods are {from: "HH:MM", temp}; the clock is Home Assistant's -------------
+/** "06:30" → 390; anything else → null. */
+const minsOf = (s) => {
+  const m = /^(\d\d):(\d\d)$/.exec(String(s ?? ""));
+  return m && Number(m[1]) <= 23 && Number(m[2]) <= 59 ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+const clockText = (m) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+/** "6:30", "630", "0630" → "06:30"; anything else is left as typed, for the check to name. */
+const tidyClock = (s) => {
+  const m = /^\s*(\d{1,2})[:.]?(\d{2})\s*$/.exec(String(s ?? ""));
+  return m && Number(m[1]) <= 23 && Number(m[2]) <= 59 ? `${pad2(Number(m[1]))}:${m[2]}` : s;
+};
+/** By time; a period with no readable time goes last, where it is easy to find. */
+const sortPeriods = (list) => [...(list || [])].sort((a, b) => (minsOf(a.from) ?? 9999) - (minsOf(b.from) ?? 9999));
+/** 112 → "1 h 52 min", as the canvas writes a duration. */
+const durText = (m) => {
+  const h = Math.floor(m / 60), mm = m % 60;
+  return (h ? `${h} h` : "") + (mm ? `${h ? " " : ""}${mm} min` : "") || "less than a minute";
+};
+/**
+ * Why a schedule cannot be saved, as the server says it (schedule.schedule_problem), and where:
+ * {msg, list, i, part} or null.
+ */
+const schedProblem = (s) => {
+  const bad = (msg, list = null, i = null, part = null) => ({ msg, list, i, part });
+  if (!s || typeof s !== "object" || !Array.isArray(s.weekdays || []) || !Array.isArray(s.weekend || [])) return bad("The schedule could not be read.");
+  for (const key of ["weekdays", "weekend"]) {
+    const seen = new Set();
+    for (const [i, p] of (s[key] || []).entries()) {
+      const t = minsOf(p?.from);
+      if (t === null) return bad("Times are written as HH:MM, from 00:00 to 23:59.", key, i, "from");
+      if (seen.has(t)) return bad(`Two periods start at ${clockText(t)}. Give each its own time.`, key, i, "from");
+      seen.add(t);
+      const v = p.temp;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 5 || v > 30) return bad("A period's target must be between 5 and 30 °C.", key, i, "temp");
+    }
+  }
+  if (s.on) {
+    const used = s.every_day !== false ? ["weekdays"] : ["weekdays", "weekend"];
+    for (const key of used) {
+      if ((s[key] || []).length) continue;
+      if (used.length === 1) return bad("Add at least one period.", key);
+      return bad(`Add at least one period for ${key === "weekdays" ? "Mon–Fri" : "Sat–Sun"}, or choose Every day.`, key);
+    }
+  }
+  return null;
+};
+/**
+ * The day bar, as the canvas draws it: 00:00–24:00, a period at or above the day's highest
+ * temperature in accent, the rest in the base colour, the temperature written where it fits.
+ * Before the first period the day carries on from the last one of the day before.
+ */
+const schedBarHtml = (list, carry = null) => {
+  const ps = sortPeriods(list).filter((p) => minsOf(p.from) !== null && typeof p.temp === "number" && Number.isFinite(p.temp));
+  if (!ps.length) return `<div class="sched"></div>`;
+  const segs = [];
+  const first = minsOf(ps[0].from);
+  if (first > 0) segs.push([0, first, carry ?? ps[ps.length - 1].temp]);
+  ps.forEach((p, i) => segs.push([minsOf(p.from), i + 1 < ps.length ? minsOf(ps[i + 1].from) : 1440, p.temp]));
+  const top = Math.max(...segs.map((x) => x[2]));
+  return `<div class="sched">${segs.filter(([a, b]) => b > a).map(([a, b, t]) => {
+    const w = ((b - a) / 1440) * 100;
+    const hi = t >= top;
+    return `<div style="width:${w.toFixed(3)}%;background:${hi ? "var(--accent)" : "var(--c-base)"};color:${hi ? "var(--on-accent)" : "var(--ink)"}" title="${clockText(a)} → ${number(t)} °C">${w > 8 ? `${number(t)}°` : ""}</div>`;
+  }).join("")}</div><div class="xax" style="margin-left:0"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>`;
+};
+const zoneFormats = {};
+/** A moment on Home Assistant's clock: {day 0–6 (Sun first), mins since midnight, hhmm}. */
+const zoned = (d, tz) => {
+  try {
+    const f = (zoneFormats[tz || ""] ||= new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
+    const parts = Object.fromEntries(f.formatToParts(d).map((p) => [p.type, p.value]));
+    const h = Number(parts.hour) % 24, m = Number(parts.minute);
+    const day = DAYS.indexOf(parts.weekday);
+    if (day < 0 || !Number.isFinite(h) || !Number.isFinite(m)) throw new Error("unreadable");
+    return { day, mins: h * 60 + m, hhmm: `${pad2(h)}:${pad2(m)}` };
+  } catch (_e) {
+    return { day: d.getDay(), mins: d.getHours() * 60 + d.getMinutes(), hhmm: hhmm(d) };
+  }
 };
 const ON_STATES = ["on", "open", "opening"];
 const OFF_STATES = ["off", "closed", "closing"];
@@ -543,7 +647,7 @@ class RoomThermostatPage extends HTMLElement {
     // Not `hidden` or `title`: those are reflected DOM attributes, and a
     // custom element may not gain an attribute in its constructor. Assigning
     // one throws NotSupportedError and leaves a page that silently never renders.
-    this._s = { route: parseRoute(location.hash), houseTab: "season", span: "7d", openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, sug: "pending", sugWhy: false, sugFrom: null };
+    this._s = { route: parseRoute(location.hash), houseTab: "season", span: "7d", openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, sug: "pending", sugWhy: false, sugFrom: null, holdFor: {}, schedList: "weekdays" };
     this._hidden = new Set();
     this._rooms = null;
     this._house = null;
@@ -572,6 +676,11 @@ class RoomThermostatPage extends HTMLElement {
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
     this._root.addEventListener("keydown", (e) => this._key(e));
+    // Periods are put in time order once the list is left, never under the caret.
+    this._root.addEventListener("focusout", (e) => {
+      if (!e.target.dataset?.period || e.relatedTarget?.dataset?.period) return;
+      if (this._sortSchedule()) this._render();
+    });
     this._onHash = () => this._go(parseRoute(location.hash), { write: false });
     // An open list closes on a click anywhere else, as a list does — including
     // outside this page, where the shadow root never hears it.
@@ -647,7 +756,9 @@ class RoomThermostatPage extends HTMLElement {
     const showing = allowed && this.isConnected && Boolean(this._rooms) && Boolean(this._hass?.connection)
       && (r.view === "rooms" || (r.view === "room" && r.tab === "now" && r.id !== "new"));
     this._sub("boiler", "ebus_boiler/subscribe", showing && Boolean(this._house?.boiler_link));
-    this._sub("ufh", "underfloor_heating/subscribe", showing && Boolean(this._house?.ufh_link));
+    // A room's Settings also needs to know which heaters are floor loops: the Schedule's floor setback.
+    const floorWanted = showing || (allowed && this.isConnected && Boolean(this._rooms) && Boolean(this._hass?.connection) && r.view === "room" && r.tab === "settings");
+    this._sub("ufh", "underfloor_heating/subscribe", floorWanted && Boolean(this._house?.ufh_link));
   }
 
   _sub(key, type, want) {
@@ -701,6 +812,12 @@ class RoomThermostatPage extends HTMLElement {
   _tickAgo() {
     const el = this._root.getElementById("boiler-ago");
     if (el) { const t = this._agoText(); if (el.textContent !== t) el.textContent = t; }
+    // "1 h 52 min left" moves on once a minute; a patch, so nothing open closes.
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute !== this._minute) {
+      this._minute = minute;
+      if (this._rooms && this._s.route.view !== "house" && !this._editing()) this._render();
+    }
   }
 
   // ---- rate of change, from the recorder -------------------------------------------------------
@@ -787,7 +904,10 @@ class RoomThermostatPage extends HTMLElement {
       this._rateTimer = setInterval(() => this._loadRate(r.id), 300000);
     }
     if (r.view === "room" && r.tab === "settings") {
-      const room = r.id === "new" ? { ...clone(NEW_ROOM) } : this._room(r.id);
+      const found = r.id === "new" ? { ...clone(NEW_ROOM) } : this._room(r.id);
+      // A record from before schedules has none; the draft starts from the empty one, which is no change.
+      const room = found ? { ...found, schedule: found.schedule || clone(SCHED_EMPTY) } : null;
+      this._s.schedList = "weekdays";
       this._saved = room ? clone(room) : null;
       this._draft = room ? clone(room) : null;
     } else if (r.view === "house" && r.tab === "season") {
@@ -867,6 +987,7 @@ class RoomThermostatPage extends HTMLElement {
     const mode = fresh(pend.mode) ? pend.mode.value : state?.state || "off";
     const action = attributes.hvac_action || "idle";
     const target = fresh(pend.target) ? pend.target.value : attributes.temperature;
+    const hold = fresh(pend.hold) ? pend.hold.value : attributes.hold || null;
     const frost = number(room?.frost_temperature ?? 5);
 
     // The design's own sentences. "Idle" alone is what made the season
@@ -902,6 +1023,7 @@ class RoomThermostatPage extends HTMLElement {
       temperature: attributes.current_temperature,
       humidity: attributes.current_humidity,
       target,
+      hold,
       step: Number(attributes.target_temp_step) || 0.5,
       min: attributes.min_temp ?? 5,
       max: attributes.max_temp ?? 35,
@@ -915,7 +1037,10 @@ class RoomThermostatPage extends HTMLElement {
     const live = this.liveOf(room);
     if (!live.entityId || live.target == null) return;
     const value = Math.min(live.max, Math.max(live.min, Math.round((Number(live.target) + dir * live.step) / live.step) * live.step));
-    (this._pending[roomId] ||= {}).target = { value: Number(value.toFixed(1)), at: Date.now() };
+    const pend = (this._pending[roomId] ||= {});
+    pend.target = { value: Number(value.toFixed(1)), at: Date.now() };
+    // A changed target is a new hold on a scheduled room; an End hold still waiting must not hide it.
+    delete pend.hold;
     this._render();
     clearTimeout(this._timers[roomId]);
     this._timers[roomId] = setTimeout(() => this.setTarget(roomId, value), 600);
@@ -1055,6 +1180,160 @@ class RoomThermostatPage extends HTMLElement {
     else if (act === "sug-why") this._set({ sugWhy: !this._s.sugWhy });
     else if (act === "hm") this._pickHouseMode(v);
     else if (act === "link") this._link(v);
+    else if (act === "hold") this._startHold(v);
+    else if (act === "end-hold") this._endHold([v]);
+    else if (act === "end-hold-all") this._endHold(this._heldRooms().map((x) => x.room.id));
+    else if (act === "sched-days" && d) this._schedDays(v);
+    else if (act === "period-add" && d) this._periodAdd();
+    else if (act === "period-drop" && d) {
+      const key = this._schedKey(d);
+      d.schedule[key] = (d.schedule[key] || []).filter((_p, i) => i !== Number(v));
+      this._clearErr("schedule");
+      this._render();
+    }
+  }
+
+  // ---- schedules and Hold ---------------------------------------------------------------------
+
+  /** Which of the draft's lists the period rows edit: Every day edits weekdays. */
+  _schedKey(d) {
+    return d.schedule.every_day !== false ? "weekdays" : this._s.schedList === "weekend" ? "weekend" : "weekdays";
+  }
+
+  /** The room's target as the page last heard it, for a new period; 20 °C before there is one. */
+  _roomTarget() {
+    const r = this._s.route;
+    const t = r.id === "new" ? null : Number(this.liveOf(this._room(r.id)).target);
+    return t != null && Number.isFinite(t) ? Math.min(30, Math.max(5, Math.round(t * 2) / 2)) : 20;
+  }
+
+  _schedDays(v) {
+    const s = this._draft.schedule;
+    if (v === "every") {
+      s.every_day = true;
+      this._s.schedList = "weekdays";
+    } else {
+      // Leaving Every day with nothing for the weekend yet: it starts as a copy, not empty.
+      if (s.every_day !== false && !(s.weekend || []).length) s.weekend = clone(s.weekdays || []);
+      s.every_day = false;
+      this._s.schedList = v === "weekend" ? "weekend" : "weekdays";
+    }
+    this._clearErr("schedule");
+    this._render();
+  }
+
+  _periodAdd() {
+    const s = this._draft.schedule;
+    const key = this._schedKey(this._draft);
+    const list = sortPeriods(s[key]);
+    const times = list.map((p) => minsOf(p.from)).filter((m) => m !== null);
+    const from = times.length ? clockText(Math.min(23 * 60 + 59, Math.max(...times) + 60)) : "06:30";
+    s[key] = [...list, { from, temp: this._roomTarget() }];
+    this._clearErr("schedule");
+    this._render();
+  }
+
+  /** Turning the schedule on with nothing in it fills a day: 06:30 at the target, 22:30 a little lower. */
+  _schedOn(on) {
+    const s = this._draft.schedule;
+    s.on = on;
+    if (on) {
+      const t = this._roomTarget();
+      const drop = this.heatOf(this._draft).floor ? 1 : 1.5;
+      const day = () => [{ from: "06:30", temp: t }, { from: "22:30", temp: Math.max(5, t - drop) }];
+      if (!(s.weekdays || []).length) s.weekdays = day();
+      if (!(s.weekend || []).length) s.weekend = day();
+    }
+    this._clearErr("schedule");
+    this._render();
+  }
+
+  /** Put the draft's periods in time order; true if anything moved. */
+  _sortSchedule() {
+    const s = this._draft?.schedule;
+    if (!s) return false;
+    let moved = false;
+    for (const key of ["weekdays", "weekend"]) {
+      for (const p of s[key] || []) { const t = tidyClock(p.from); if (t !== p.from) { p.from = t; moved = true; } }
+      const sorted = sortPeriods(s[key]);
+      if (sorted.some((p, i) => p !== s[key][i])) { s[key] = sorted; moved = true; }
+    }
+    return moved;
+  }
+
+  /** A room's schedule as Now and the list show it. */
+  _schedOf(room, live) {
+    const a = live.attributes;
+    const rec = room.schedule || SCHED_EMPTY;
+    const on = (a.schedule_on ?? rec.on) === true;
+    return {
+      on, rec,
+      // A schedule only acts while the house follows it (Away and Off win, 0.20).
+      active: on && Boolean(live.entityId) && live.houseMode === "schedule",
+      heats: ["heat", "heat_cool"].includes(live.mode),
+      next: a.next_change && a.next_change.at ? a.next_change : null,
+      hold: live.hold && typeof live.hold === "object" ? live.hold : null,
+    };
+  }
+
+  /** Rooms the schedule is not in charge of right now, because someone changed them by hand. */
+  _heldRooms() {
+    return (this._rooms || []).map((room) => ({ room, live: this.liveOf(room) }))
+      .filter(({ room, live }) => { const s = this._schedOf(room, live); return s.active && s.hold; });
+  }
+
+  /** "22:30 → 20.5°"; a change more than a day off says which day. */
+  _nextText(next) {
+    const at = new Date(next.at);
+    if (Number.isNaN(at.getTime())) return "—";
+    const z = zoned(at, this._hass?.config?.time_zone);
+    const far = at.getTime() - Date.now() > 86400000;
+    return `${far ? `${DAYS[z.day]} ` : ""}${z.hhmm} → ${deg(next.temp)}`;
+  }
+
+  _untilClock(hold) {
+    const at = hold?.until ? new Date(hold.until) : null;
+    return at && !Number.isNaN(at.getTime()) ? zoned(at, this._hass?.config?.time_zone).hhmm : null;
+  }
+
+  async _startHold(roomId) {
+    const room = this._room(roomId);
+    const live = this.liveOf(room);
+    if (!live.entityId || live.target == null) return;
+    // A nudge still waiting to be sent is what is held, at once.
+    clearTimeout(this._timers[roomId]);
+    const pick = this._s.holdFor[roomId] || "120";
+    const data = { entity_id: live.entityId, temperature: Number(live.target) };
+    if (pick !== "next") data.minutes = Number(pick);
+    const until = pick !== "next" ? new Date(Date.now() + data.minutes * 60000).toISOString() : live.attributes.next_change?.at || null;
+    (this._pending[roomId] ||= {}).hold = { value: { target: data.temperature, until }, at: Date.now() };
+    this._s.openDd = null;
+    this._render();
+    try {
+      await this._hass.callService("room_thermostat", "hold", data);
+    } catch (err) {
+      this._error = errText(err);
+      delete this._pending[roomId]?.hold;
+      this._render();
+    }
+  }
+
+  async _endHold(roomIds) {
+    const asked = [];
+    for (const id of roomIds) {
+      const live = this.liveOf(this._room(id));
+      if (!live.entityId) continue;
+      const pend = (this._pending[id] ||= {});
+      pend.hold = { value: null, at: Date.now() };
+      const back = live.attributes.scheduled_target;
+      if (typeof back === "number") pend.target = { value: back, at: Date.now() };
+      asked.push([id, live.entityId]);
+    }
+    this._render();
+    const failed = await Promise.all(asked.map(([id, entityId]) => this._hass.callService("room_thermostat", "end_hold", { entity_id: entityId })
+      .then(() => null, (err) => { delete this._pending[id]?.hold; delete this._pending[id]?.target; return err; })));
+    const err = failed.find(Boolean);
+    if (err) { this._error = errText(err); this._render(); }
   }
 
   // ---- house mode: a command, sent at once, never drafted ----------------------------------------
@@ -1149,6 +1428,7 @@ class RoomThermostatPage extends HTMLElement {
   _ddPick(key, value) {
     this._s.openDd = null;
     if (key.startsWith("mode:")) { this.setMode(key.slice(5), value); return; }
+    if (key.startsWith("hold:")) this._s.holdFor = { ...this._s.holdFor, [key.slice(5)]: value };
     if (key === "strategy" && this._draft) this._draft.cooling_strategy = value;
     this._render();
   }
@@ -1178,6 +1458,21 @@ class RoomThermostatPage extends HTMLElement {
     if (el.dataset.hm) { this._hmInput(el, e.type); return; }
     const d = this._draft;
     if (!d) return;
+    if (el.dataset.schedOn !== undefined) { this._schedOn(el.checked); return; }
+    if (el.dataset.period) {
+      const [key, i, part] = el.dataset.period.split(":");
+      const p = d.schedule?.[key]?.[Number(i)];
+      if (!p) return;
+      if (part === "from") p.from = el.value;
+      else {
+        const n = Number(el.value);
+        p.temp = el.value.trim() === "" || !Number.isFinite(n) ? null : Math.round(n * 10) / 10;
+      }
+      if (this._fieldErr?.field === "schedule") { this._fieldErr = null; this._render(); return; }
+      if (e.type === "change") this._render();
+      else this._refreshSaveBar();
+      return;
+    }
     if (el.dataset.inverted) {
       const id = el.dataset.inverted;
       const set = new Set(d.inverted_heaters || []);
@@ -1233,8 +1528,8 @@ class RoomThermostatPage extends HTMLElement {
   _gotoErr() {
     const fe = this._fieldErr;
     if (!fe) return;
-    const el = this._root.querySelector(`[data-field="${CSS.escape(fe.field)}"]`);
-    (el?.closest(".field, .row, .cell") || this._root.querySelector(".notice.error"))?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const el = this._root.querySelector("[data-err]") || this._root.querySelector(`[data-field="${CSS.escape(fe.field)}"]`);
+    (el?.closest(".field, .row, .cell, .period") || this._root.querySelector(".notice.error"))?.scrollIntoView({ block: "center", behavior: "smooth" });
     if (el) setTimeout(() => el.focus({ preventScroll: true }), 300);
   }
 
@@ -1311,9 +1606,19 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   async _save() {
-    const bad = this._checkLimits();
-    if (bad) { this._fieldErr = bad; this._render(); requestAnimationFrame(() => this._gotoErr()); return; }
     const r = this._s.route;
+    // The schedule is checked as the server checks it, in time order, and refused at the period.
+    const sched = r.view === "room" && this._draft?.schedule;
+    if (sched) this._sortSchedule();
+    const sp = sched ? schedProblem(sched) : null;
+    const bad = this._checkLimits() || (sp && { field: "schedule", ...sp });
+    if (bad) {
+      if (sp && bad.field === "schedule" && sp.list && sched.every_day === false) this._s.schedList = sp.list;
+      this._fieldErr = bad;
+      this._render();
+      requestAnimationFrame(() => this._gotoErr());
+      return;
+    }
     this._busy = true;
     this._error = null;
     try {
@@ -1375,6 +1680,12 @@ class RoomThermostatPage extends HTMLElement {
     // The server keeps what it is sent, and the string "off" is true in Python.
     draft.allow_ac_heat = draft.allow_ac_heat === true;
     draft.offset_correction = draft.offset_correction === true;
+    const s = draft.schedule || clone(SCHED_EMPTY);
+    draft.schedule = {
+      on: s.on === true, every_day: s.every_day !== false,
+      weekdays: sortPeriods(s.weekdays).map((p) => ({ from: p.from, temp: Number(p.temp) })),
+      weekend: sortPeriods(s.weekend).map((p) => ({ from: p.from, temp: Number(p.temp) })),
+    };
     delete draft.id;
     return draft;
   }
@@ -1608,7 +1919,7 @@ class RoomThermostatPage extends HTMLElement {
         <div class="band">${problems.map(({ p, room }) => this._problemRow(p, room.name)).join("")}</div></section>`);
     }
 
-    sections.push(this._houseModeSection(house, hmode));
+    sections.push(this._houseModeSection(house, hmode, hmode === "schedule" ? this._heldRooms().length : 0));
 
     const T = Number(this._awayT ?? house.away_temperature ?? 17);
     const until = house.away_until ? new Date(house.away_until) : null;
@@ -1627,10 +1938,17 @@ class RoomThermostatPage extends HTMLElement {
           : this._chip(away ? "Nothing · away" : "Nothing · heating off", false);
       } else {
         const canSet = live.entityId && live.target != null && live.mode !== "off";
+        const sc = this._schedOf(room, live);
+        // Changed by hand: until when, and the way back. The button is in the target cell,
+        // which never opens the room.
+        const held = canSet && sc.active && sc.hold;
+        const until = held ? this._untilClock(sc.hold) : null;
         target = canSet
-          ? `<div class="mini"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower ${esc(room.name)} target">−</button><span class="read">${deg(live.target)}</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise ${esc(room.name)} target">+</button></div><div class="small">${esc(MODE_WORD[live.mode] || live.mode)}</div>`
+          ? `<div class="mini"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower ${esc(room.name)} target">−</button><span class="read">${deg(live.target)}</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise ${esc(room.name)} target">+</button></div>${held
+            ? `<div class="small held">${until ? `until ${until}` : "changed by hand"}<button type="button" data-act="end-hold" data-v="${esc(room.id)}" aria-label="${esc(room.name)}: back to schedule">Schedule</button></div>`
+            : `<div class="small">${esc(MODE_WORD[live.mode] || live.mode)}</div>`}`
           : `<span class="read" style="font-size:17px">${live.mode === "off" && live.entityId ? "Off" : "—"}</span><div class="small">${live.mode === "off" && live.entityId ? `frost ${frost}°` : live.entityId ? esc(MODE_WORD[live.mode] || live.mode) : "not started"}</div>`;
-        next = "no schedule";
+        next = sc.on && sc.next ? this._nextText(sc.next) : "no schedule";
         chips = this._chips(live, heat);
       }
       return `<div class="rrow" role="link" tabindex="0" aria-label="Open ${esc(room.name)}" data-act="open-room" data-v="${esc(room.id)}" data-room="${esc(room.id)}">
@@ -1648,12 +1966,14 @@ class RoomThermostatPage extends HTMLElement {
     return `<main>${sections.join("")}</main>`;
   }
 
-  _houseModeSection(house, hmode) {
+  _houseModeSection(house, hmode, heldCount = 0) {
     const T = Number(this._awayT ?? house.away_temperature ?? 17);
     const until = house.away_until ? new Date(house.away_until) : null;
+    // The canvas's words once a room has a schedule; 0.20's while none does.
+    const anySchedule = (this._rooms || []).some((room) => this._schedOf(room, this.liveOf(room)).on);
     const sub = hmode === "away" ? `Away until ${until ? `${dayLabel(until)} · ${hhmm(until)}` : "you change it"} · every room at ${plainT(T)} °C`
       : hmode === "off" ? "Heating is off in every room. Frost protection still applies."
-        : "Each room keeps its own target.";
+        : anySchedule ? "Each room follows its own schedule." : "Each room keeps its own target.";
     const err = (f) => (this._hmErr?.field === f ? this._hmErr.msg : "");
     const seg = `<div class="seg" role="group" aria-label="House mode">${[["schedule", "Schedule"], ["away", "Away"], ["off", "Off"]].map(([k, label]) =>
       `<button type="button" class="${hmode === k ? "on" : ""}" aria-pressed="${hmode === k}" data-act="hm" data-v="${k}">${label}</button>`).join("")}</div>`;
@@ -1661,11 +1981,12 @@ class RoomThermostatPage extends HTMLElement {
     const away = hmode === "away" ? `<div class="row tall"><div class="hmf">
         <div class="inpu"><span class="small">Until</span><input class="inp${err("away_until") ? " err" : ""}" type="datetime-local" data-hm="away_until" value="${until ? inputLocal(until) : ""}" aria-label="Away until">${ferrHtml(err("away_until"))}</div>
         <div class="inpu"><span class="small">Every room at</span>${stepperHtml(tInput, { min: 5, max: 25, value: T, err: err("away_temperature") })}<span class="small">°C</span>${ferrHtml(err("away_temperature"))}</div>
-        <span class="small">Frost protection still applies. Each room goes back to its own target at the end.</span>
+        <span class="small">Frost protection still applies. ${anySchedule ? "The schedule resumes on its own at the end." : "Each room goes back to its own target at the end."}</span>
       </div></div>` : "";
     const modeErr = err("mode") ? `<div class="row">${ferrHtml(err("mode"))}</div>` : "";
+    const held = heldCount ? `<div class="row"><div class="grow small">${heldCount === 1 ? "1 room changed by hand" : `${heldCount} rooms changed by hand`}</div><button type="button" class="btn sm" data-act="end-hold-all">Back to schedule</button></div>` : "";
     return `<section><div class="sl">House mode</div><div class="band hm">
-      <div class="row tall"><div class="grow"><div>All rooms</div><div class="sub">${esc(sub)}</div></div>${seg}</div>${modeErr}${away}</div></section>`;
+      <div class="row tall"><div class="grow"><div>All rooms</div><div class="sub">${esc(sub)}</div></div>${seg}</div>${modeErr}${away}${held}</div></section>`;
   }
 
   _boilerList(callingNames) {
@@ -1714,14 +2035,28 @@ class RoomThermostatPage extends HTMLElement {
 
     const T = Number(house.away_temperature ?? 17);
     const until = house.away_until ? new Date(house.away_until) : null;
-    const underTarget = live.houseMode === "off" ? "Heating is off in every room"
-      : live.houseMode === "away" ? `Away · every room at ${plainT(T)} °C${until ? ` until ${DAYS[until.getDay()]} ${hhmm(until)}` : ""}`
-        : "No schedule";
+    const sc = this._schedOf(room, live);
     const canSet = live.entityId && live.target != null && live.mode !== "off";
+    let underTarget;
+    if (live.houseMode === "off") underTarget = `<span class="small">Heating is off in every room</span>`;
+    else if (live.houseMode === "away") underTarget = `<span class="small">${esc(`Away · every room at ${plainT(T)} °C${until ? ` until ${DAYS[until.getDay()]} ${hhmm(until)}` : ""}`)}</span>`;
+    else if (!sc.on) underTarget = `<span class="small">No schedule</span>`;
+    // The schedule sets the heating target only; cooling, drying and the fan are left alone.
+    else if (!sc.heats) underTarget = `<span class="small">The schedule sets the heating target only</span>`;
+    else if (sc.hold) {
+      const ends = sc.hold.until ? new Date(sc.hold.until) : null;
+      const ok = ends && !Number.isNaN(ends.getTime());
+      const left = ok ? Math.max(1, Math.ceil((ends.getTime() - Date.now()) / 60000)) : null;
+      underTarget = `<span class="small">${esc(`Holding ${number(sc.hold.target ?? live.target)} °C${ok ? ` · ends ${this._untilClock(sc.hold)} · ${durText(left)} left` : ""}`)}</span>
+        <div class="holdrow"><button type="button" class="btn sm" data-act="end-hold" data-v="${esc(room.id)}">End hold</button><span class="small">ends on its own</span></div>`;
+    } else {
+      underTarget = `<span class="small">${sc.next ? `Next: ${esc(this._nextText(sc.next))}` : "No change coming up"}</span>
+        ${live.target == null ? "" : `<div class="holdrow"><button type="button" class="btn" data-act="hold" data-v="${esc(room.id)}">Hold ${number(live.target)} °C</button>${this._dd(`hold:${room.id}`, HOLD_FOR, this._s.holdFor[room.id] || "120", { aria: "Hold duration" })}</div>`}`;
+    }
     const target = !hasSensor
       ? `<span class="read">—</span><span class="small">Add a sensor to give this room its own target</span>`
       : canSet
-        ? `<div class="stepper"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower target">−</button><span class="v">${number(live.target)} °C</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise target">+</button></div><span class="small">${esc(underTarget)}</span>`
+        ? `<div class="stepper"><button type="button" data-act="target" data-v="${esc(room.id)}:-1" aria-label="Lower target">−</button><span class="v">${number(live.target)} °C</span><button type="button" data-act="target" data-v="${esc(room.id)}:1" aria-label="Raise target">+</button></div>${underTarget}`
         : `<span class="read">—</span><span class="small">${live.mode === "off" ? "The room is off" : "No target in this mode"}</span>`;
     const rate = hasSensor
       ? `<span class="small ilbl">${esc(this._rates[room.id] || "Measuring the rate…")}${this._info("rate", RATE_INFO[0], RATE_INFO[1])}</span>` : "";
@@ -1735,7 +2070,7 @@ class RoomThermostatPage extends HTMLElement {
 
     sections.push(`<div class="split">
       <section><div class="sl">Heat sources</div><div class="band">${this._sourceRows(room, live, heat)}</div></section>
-      <section><div class="sl">Today's schedule</div><div class="band"><div class="row tall"><div class="grow"><div>No schedule</div><div class="sub">The room keeps its target until you change it.</div></div></div></div></section>
+      ${this._todaySchedule(sc)}
     </div>`);
 
     sections.push(`<div class="split">${this._ufhRoom(room, heat)}${this._boilerRoom(room, live)}</div>`);
@@ -1744,6 +2079,23 @@ class RoomThermostatPage extends HTMLElement {
       ? problems.map((p) => this._problemRow(p)).join("")
       : `<div class="row tall"><div class="grow"><div>No problems</div><div class="sub">Sensors and humidity are checked every minute.</div></div></div>`}</div></section>`);
     return `<main>${sections.join("")}</main>`;
+  }
+
+  /** Today's list on the day bar, the next change, and which list today is. */
+  _todaySchedule(sc) {
+    const head = `<div class="sl">Today's schedule</div>`;
+    if (!sc.on) return `<section>${head}<div class="band"><div class="row tall"><div class="grow"><div>No schedule</div><div class="sub">The room keeps its target until you change it.</div></div></div></div></section>`;
+    const rec = sc.rec;
+    const z = zoned(new Date(), this._hass?.config?.time_zone);
+    const keyOf = (day) => (rec.every_day !== false || (day >= 1 && day <= 5) ? "weekdays" : "weekend");
+    const before = sortPeriods(rec[keyOf((z.day + 6) % 7)]).filter((p) => minsOf(p.from) !== null);
+    const carry = before.length ? Number(before[before.length - 1].temp) : null;
+    const which = rec.every_day !== false ? "Every day" : keyOf(z.day) === "weekdays" ? "Mon–Fri" : "Sat–Sun";
+    return `<section>${head}<div class="band">
+      <div style="padding:16px 20px 10px">${schedBarHtml(rec[keyOf(z.day)], carry)}</div>
+      <div class="row"><div class="grow small">Next change</div><div class="val">${sc.next ? `Next: ${esc(this._nextText(sc.next))}` : "—"}</div></div>
+      <div class="row"><div class="grow small">Schedule</div><div class="val">${which}</div></div>
+    </div></section>`;
   }
 
   _sourceRows(room, live, heat) {
@@ -1899,6 +2251,7 @@ class RoomThermostatPage extends HTMLElement {
       <div class="field"><span class="fl">Minimum run</span>${this._num("cool_min_on", d.cool_min_on, { scale: 60, step: 5, min: 0, max: 60, unit: "min", aria: "Cool minimum run" })}</div>
       <div class="field"><span class="fl">Minimum rest</span>${this._num("cool_min_off", d.cool_min_off, { scale: 60, step: 5, min: 0, max: 60, unit: "min", aria: "Cool minimum rest" })}</div>
     </div><div class="row tall${hasAc ? "" : " dim"}"><div class="grow"><div>Correct the unit's setpoint for its sensor error</div><div class="sub">Only for a unit whose sensor is steadily off by a fixed amount.</div></div>${this._check("offset_correction", d.offset_correction === true, "On", { disabled: !hasAc })}</div></div></section>`;
+    sections.push(this._scheduleSection(d));
     sections.push(`<div class="split">${heating}${cooling}</div>`);
 
     if (!isNew) {
@@ -1907,6 +2260,38 @@ class RoomThermostatPage extends HTMLElement {
         : `<div class="danger-zone"><div class="grow small" style="flex:1">Removing the room stops controlling its devices. They keep their last state.</div><button class="btn dangerq" data-act="delete-ask">Remove room</button></div>`}</div></section>`);
     }
     return `<main>${sections.join("")}</main>`;
+  }
+
+  /** The canvas's Schedule section: which days, on or off, the day bar, the periods. */
+  _scheduleSection(d) {
+    const s = d.schedule;
+    const every = s.every_day !== false;
+    const key = this._schedKey(d);
+    const list = s[key] || [];
+    const fe = this._fieldErr?.field === "schedule" ? this._fieldErr : null;
+    const seg = `<div class="seg" role="group" aria-label="Days">${[["weekdays", "Mon–Fri"], ["weekend", "Sat–Sun"], ["every", "Every day"]].map(([k, label]) => {
+      const on = every ? k === "every" : k === key;
+      return `<button type="button" class="${on ? "on" : ""}" aria-pressed="${on}" data-act="sched-days" data-v="${k}">${label}</button>`;
+    }).join("")}</div>`;
+    // Before the first period the day carries on from the last one: for Mon–Fri on a Monday that is
+    // Sunday's, but the bar draws one list, so it carries its own.
+    const bar = `<div style="padding:14px 16px 6px">${schedBarHtml(list)}</div>`;
+    const setback = this.heatOf(d).floor
+      ? `<div class="row tall"><div class="grow"><div class="ilbl">Small setback for a floor-heated room${this._info("setback", SETBACK_INFO[0], SETBACK_INFO[1])}</div><div class="sub">Night is 1 °C below the day target, with no daytime drop. A larger drop would not recover by morning.</div></div></div>` : "";
+    const rows = list.map((p, i) => {
+      const bad = fe && fe.list === key && fe.i === i ? fe.part : null;
+      const from = `<input class="inp${bad === "from" ? " err" : ""}" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" autocomplete="off" data-period="${key}:${i}:from" value="${esc(p.from ?? "")}" aria-label="From"${bad === "from" ? " data-err" : ""}>`;
+      const t = `<input class="inp num" type="number" inputmode="decimal" step="0.5" min="5" max="30" data-period="${key}:${i}:temp" value="${p.temp == null ? "" : number(p.temp)}" aria-label="Target"${bad === "temp" ? " data-err" : ""}>`;
+      return `<div class="period">${from}<span class="inpu">${stepperHtml(t, { min: 5, max: 30, value: p.temp, err: bad === "temp" ? "1" : "" })}<span class="small">°C</span></span><span></span><button type="button" class="btn sm quiet" data-act="period-drop" data-v="${i}" aria-label="Remove period">×</button></div>`;
+    }).join("");
+    const err = fe ? `<div class="row" data-field="schedule" tabindex="-1">${ferrHtml(fe.msg)}</div>` : "";
+    return `<section><div class="sl">Schedule</div><div class="band">
+      <div class="row">${seg}<span class="spacer"></span><label class="check"><input type="checkbox" data-sched-on${s.on ? " checked" : ""}>Schedule on</label></div>
+      ${bar}${setback}
+      <div class="period lbl"><span>From</span><span>Target</span><span></span><span></span></div>
+      ${rows || `<div class="row"><div class="grow small">No periods yet.</div></div>`}${err}
+      <div class="row"><button type="button" class="btn sm" data-act="period-add">Add period</button></div>
+    </div></section>`;
   }
 
   // ---- House · Season -----------------------------------------------------------------------------

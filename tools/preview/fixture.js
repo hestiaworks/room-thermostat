@@ -6,6 +6,10 @@
  * underfloor heating both linked and pushing, one critical and one info
  * problem, and enough history for both charts, because a chart with no data
  * looks fine and a chart with real data is where the layout falls over.
+ * Schedules: Living Room (floor) on Mon–Fri + Sat–Sun and changed by hand
+ * until the next change, Bedroom (radiator) on Every day with a 2 h Hold,
+ * Hall on Mon–Fri + Sat–Sun with no hold, Office and Utility Room off. The
+ * services room_thermostat.hold and end_hold change the fixture's state.
  * window.PREVIEW_UNLINKED = true before this script drops both links.
  *
  * A plain script, not a module: it sets window.PREVIEW_HASS, the same shape
@@ -13,6 +17,16 @@
  * all three pages.
  */
 (() => {
+
+/** Schedules (0.21): a floor room on Mon–Fri + Sat–Sun, a radiator room on Every day, one off. */
+const P = (from, temp) => ({ from, temp });
+const SCHEDULES = {
+  "living-room": { on: true, every_day: false, weekdays: [P("06:30", 22), P("22:30", 21)], weekend: [P("08:00", 22), P("23:30", 21)] },
+  bedroom: { on: true, every_day: true, weekdays: [P("06:30", 21), P("08:30", 20), P("17:00", 21), P("22:30", 19.5)], weekend: [] },
+  office: { on: false, every_day: true, weekdays: [], weekend: [] },
+  hall: { on: true, every_day: false, weekdays: [P("06:30", 19), P("22:30", 18)], weekend: [P("08:00", 19), P("23:00", 18)] },
+  utility: { on: false, every_day: true, weekdays: [], weekend: [] },
+};
 
 const ROOMS = [
   {
@@ -63,6 +77,8 @@ const ROOMS = [
     valve_travel: 180, allow_ac_heat: false, frost_temperature: 7,
   })),
 ];
+
+for (const room of ROOMS) room.schedule = JSON.parse(JSON.stringify(SCHEDULES[room.id]));
 
 const HOUSE = {
   outdoor_sensor: "weather.forecast_home", damping_hours: 30,
@@ -169,6 +185,62 @@ const STATES = Object.fromEntries([
   }],
 ]);
 
+// ---- schedules, as schedule.py works them out, on this browser's clock ----------------------
+const at = (day, hhmm) => { const d = new Date(day); d.setHours(Number(hhmm.slice(0, 2)), Number(hhmm.slice(3)), 0, 0); return d; };
+const listFor = (sch, day) => [...(sch[sch.every_day || (day.getDay() >= 1 && day.getDay() <= 5) ? "weekdays" : "weekend"] || [])].sort((a, b) => a.from.localeCompare(b.from));
+function scheduleNow(sch, now = new Date()) {
+  if (!sch || !sch.on) return { current: null, next: null };
+  let current = null, next = null;
+  for (let back = 0; back < 8 && current === null; back++) {
+    const day = new Date(now); day.setDate(day.getDate() - back);
+    const started = listFor(sch, day).filter((p) => back || at(day, p.from) <= now);
+    if (started.length) current = started[started.length - 1].temp;
+  }
+  for (let ahead = 0; ahead < 8 && !next; ahead++) {
+    const day = new Date(now); day.setDate(day.getDate() + ahead);
+    const p = listFor(sch, day).find((x) => at(day, x.from) > now);
+    if (p) next = { at: at(day, p.from).toISOString(), temp: p.temp };
+  }
+  return { current, next };
+}
+/** The attributes the backend keeps on a room's climate: schedule_on, scheduled_target, next_change, hold. */
+function applySchedule(entityId) {
+  const st = STATES[entityId];
+  const room = ROOMS.find((r) => r.id === st.attributes.room_id);
+  const { current, next } = scheduleNow(room?.schedule);
+  const on = Boolean(room?.schedule?.on);
+  const a = { ...st.attributes, schedule_on: on, scheduled_target: current, next_change: next, hold: on ? st.attributes.hold || null : null };
+  // With no hold, a heated room is at its scheduled target.
+  if (on && !a.hold && current !== null && ["heat", "heat_cool"].includes(st.state)) { a.temperature = current; if (HOUSE.mode === "schedule") a.effective_target = current; }
+  STATES[entityId] = { ...st, attributes: a };
+}
+const roomClimates = () => Object.keys(STATES).filter((id) => id.startsWith("climate.") && STATES[id].attributes.room_id !== undefined);
+roomClimates().forEach(applySchedule);
+// Living Room: changed by hand, held until the next change. Bedroom: Hold for 2 h, started 8 min ago.
+const holdAt = (id, target, until) => { STATES[id] = { ...STATES[id], attributes: { ...STATES[id].attributes, temperature: target, effective_target: target, hold: { target, until } } }; };
+holdAt("climate.living_room_thermostat", 22.5, STATES["climate.living_room_thermostat"].attributes.next_change?.at || null);
+holdAt("climate.bedroom_thermostat", 22, new Date(Date.now() + 112 * 60000).toISOString());
+
+/** schedule.schedule_problem, for rooms/update. */
+function scheduleProblem(s) {
+  for (const key of ["weekdays", "weekend"]) {
+    const seen = new Set();
+    for (const p of s[key] || []) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.from || "")) return "Times are written as HH:MM, from 00:00 to 23:59.";
+      if (seen.has(p.from)) return `Two periods start at ${p.from}. Give each its own time.`;
+      seen.add(p.from);
+      if (typeof p.temp !== "number" || p.temp < 5 || p.temp > 30) return "A period's target must be between 5 and 30 °C.";
+    }
+  }
+  if (s.on) for (const key of s.every_day ? ["weekdays"] : ["weekdays", "weekend"]) if (!(s[key] || []).length) return s.every_day ? "Add at least one period." : `Add at least one period for ${key === "weekdays" ? "Mon–Fri" : "Sat–Sun"}, or choose Every day.`;
+  return null;
+}
+
+const push = () => {
+  const el = document.querySelector("room-thermostat-page, ha-panel-room-thermostat-page");
+  if (el) el.hass = { ...window.PREVIEW_HASS, states: { ...STATES } };
+};
+
 /** A day's worth of weather, as a sine wave, so the charts have a shape. */
 function history(span) {
   const buckets = { "24h": 96, "7d": 168, "30d": 120, "90d": 90 }[span] || 168;
@@ -226,7 +298,14 @@ const answer = (message) => {
   if (message.type === "room_thermostat/rooms/list") return { rooms: ROOMS, house: HOUSE };
   if (message.type === "room_thermostat/history") return history(message.span);
   if (message.type === "room_thermostat/rooms/update") {
-    return { ...ROOMS.find((room) => room.id === message.room_id), ...message.room, id: message.room_id };
+    const sch = message.room.schedule;
+    const why = sch && scheduleProblem(sch);
+    if (why) throw { code: "invalid:schedule", message: why };
+    const room = ROOMS.find((r) => r.id === message.room_id);
+    Object.assign(room, message.room);
+    const id = roomClimates().find((c) => STATES[c].attributes.room_id === room.id);
+    if (id) { applySchedule(id); setTimeout(push, 0); }
+    return { ...room, id: message.room_id };
   }
   if (message.type === "room_thermostat/rooms/create") return { ...message.room, id: "new-room" };
   if (message.type === "room_thermostat/rooms/delete") return { deleted: message.room_id };
@@ -305,17 +384,34 @@ window.PREVIEW_ROOMS = ROOMS;
 window.PREVIEW_HASS = {
   states: STATES,
   themes: {},
+  config: { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
   callWS: async (message) => answer(message),
   // A thermostat that does what it is told, so a nudged target stays nudged.
   callService: async (domain, service, data) => {
     const state = STATES[data.entity_id];
     if (!state) return {};
     const next = { ...state, attributes: { ...state.attributes } };
-    if (service === "set_temperature") next.attributes.temperature = data.temperature;
+    const a = next.attributes;
+    const scheduled = a.schedule_on && HOUSE.mode === "schedule";
+    if (service === "set_temperature") {
+      a.temperature = data.temperature;
+      // The schedule's room changed by hand: a hold until the next change.
+      if (scheduled) a.hold = { target: data.temperature, until: a.next_change?.at || null };
+    }
     if (service === "set_hvac_mode") next.state = data.hvac_mode;
+    if (domain === "room_thermostat" && service === "hold") {
+      if (!scheduled) throw { code: "no_schedule", message: "This room has no schedule to hold against." };
+      a.temperature = data.temperature;
+      a.hold = { target: data.temperature, until: data.minutes ? new Date(Date.now() + data.minutes * 60000).toISOString() : a.next_change?.at || null };
+    }
+    if (domain === "room_thermostat" && service === "end_hold") {
+      a.hold = null;
+      if (a.scheduled_target != null) a.temperature = a.scheduled_target;
+    }
+    if (HOUSE.mode === "schedule") a.effective_target = a.temperature;
     STATES[data.entity_id] = next;
-    const el = document.querySelector("room-thermostat-page, ha-panel-room-thermostat-page");
-    if (el) el.hass = { ...window.PREVIEW_HASS, states: { ...STATES } };
+    window.PREVIEW_CALLS = [...(window.PREVIEW_CALLS || []), [domain, service, data]];
+    push();
     return {};
   },
   connection: {
