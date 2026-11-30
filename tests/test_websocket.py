@@ -500,3 +500,38 @@ async def test_clearing_a_rooms_areas_leaves_its_device_where_it_is(
     device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, room.id)})
     assert device.area_id == ids["Kitchen"]
     await hass.async_block_till_done()
+
+
+async def test_deleting_a_room_takes_its_entities_and_device_out_of_the_registries(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+):
+    """Left behind, the registry entries make the room look present to Underfloor heating."""
+    await house(hass)
+    ids = _areas(hass)
+    store = hass.data[DOMAIN]["store"]
+    room = await store.async_add_room({"name": "Living", "temperature_sensor": "sensor.l", "floor": True,
+                                       "areas": [ids["Kitchen"]]})
+    keep = await store.async_add_room({"name": "Bed", "temperature_sensor": "sensor.b", "heaters": ["switch.b"]})
+    await hass.async_block_till_done()
+    ents, devs = er.async_get(hass), dr.async_get(hass)
+    assert ents.async_get_entity_id("climate", DOMAIN, room.id) is not None
+    mine = [e.entity_id for e in ents.entities.values() if e.platform == DOMAIN and room.id in (e.unique_id or "")]
+    assert len(mine) > 1
+    # A house from before the hub: the room's device is also its old room entry's, so taking the
+    # hub off the device does not empty it (the registry would otherwise clear it by itself).
+    old = MockConfigEntry(domain=DOMAIN, title="Living (old room entry)", data={})
+    old.add_to_hass(hass)
+    device = devs.async_get_device(identifiers={(DOMAIN, room.id)})
+    devs.async_update_device(device.id, add_config_entry_id=old.entry_id)
+
+    message = await _send(hass, hass_ws_client, {"type": "room_thermostat/rooms/delete", "room_id": room.id})
+    assert message["success"], message
+    await hass.async_block_till_done()
+
+    assert ents.async_get_entity_id("climate", DOMAIN, room.id) is None
+    assert [e for e in mine if ents.async_get(e) is not None] == []
+    assert devs.async_get_device(identifiers={(DOMAIN, room.id)}) is None
+    assert hass.states.get("climate.living") is None
+    # The other room is untouched.
+    assert ents.async_get_entity_id("climate", DOMAIN, keep.id) is not None
+    assert devs.async_get_device(identifiers={(DOMAIN, keep.id)}) is not None

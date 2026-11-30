@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
@@ -85,6 +86,7 @@ class RoomStore:
         self._hass.data.get(DOMAIN, {}).get("calls", {}).pop(room_id, None)
         await self._async_save()
         async_dispatcher_send(self._hass, SIGNAL_ROOMS)
+        self._forget(room_id)
         for follower in followers:
             async_dispatcher_send(self._hass, SIGNAL_ROOM, follower)
 
@@ -105,6 +107,32 @@ class RoomStore:
         self._house = house
         await self._async_save()
         async_dispatcher_send(self._hass, SIGNAL_ROOMS)
+
+    # The unique ids of a room's own entities (climate, problem, demand on/off and number).
+    _ROOM_ENTITIES = (("climate", "{}"), ("binary_sensor", "{}_problem"),
+                      ("binary_sensor", "{}_heat_demand"), ("sensor", "{}_heat_demand_number"))
+
+    def _forget(self, room_id: str) -> None:
+        """Take a deleted room out of the registries: its entities and its device.
+
+        Removing its entities from the house is not enough: their registry
+        entries stay behind, and to anything reading the registry (Underfloor
+        heating) the room would still be there. A device that predates the hub
+        can belong to an old room entry too, so the registry would not clear it
+        by itself either.
+        """
+        ents = er.async_get(self._hass)
+        devs = dr.async_get(self._hass)
+        device = devs.async_get_device(identifiers={(DOMAIN, room_id)})
+        doomed = {entity_id for domain, pattern in self._ROOM_ENTITIES
+                  if (entity_id := ents.async_get_entity_id(domain, DOMAIN, pattern.format(room_id)))}
+        if device is not None:
+            doomed |= {entry.entity_id for entry in er.async_entries_for_device(ents, device.id, True)
+                       if entry.platform == DOMAIN}
+        for entity_id in doomed:
+            ents.async_remove(entity_id)
+        if device is not None:
+            devs.async_remove_device(device.id)
 
     def _place_device(self, room: Room, before: tuple[str, ...]) -> None:
         """Put the room's device in its first area, when its areas have changed.
