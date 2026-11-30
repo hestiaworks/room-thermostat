@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The slab tile: one rounded corner, as the boiler's and underfloor heating's icons. -->
+  <path d="M48 0H256V256H0V48A48 48 0 0 1 48 0Z" fill="#0E1012"/>
+  <!-- A thermostat dial: three-quarter ring, open at the bottom, and its pointer. -->
+  <g fill="none" stroke="#F36D21" stroke-width="18" stroke-linecap="round">
+    <path d="M82.7 186.3 A64 64 0 1 1 173.3 186.3"/>
+    <path d="M128 141 L158 111"/>
+  </g>
+  <circle cx="128" cy="141" r="14" fill="#F36D21"/>
+</svg>
