@@ -150,7 +150,7 @@ def test_no_lead_without_a_rate_or_a_rise_and_none_too_short_to_matter():
 
 def test_an_early_start_for_a_raising_change():
     hours = [{"t": n * H, "outside": -6.0 if n >= 6 else 0.0, "wind": 1.0} for n in range(48)]
-    room = {"room_id": "bath", "room": "Bathroom", "now_temp": 18.0, "next_temp": 21.0,
+    room = {"room_id": "bath", "room": "Bathroom", "now_temp": 18.0, "measured": 18.0, "next_temp": 21.0,
             "change_at": 6.5 * H, "rate": 2.0, "rate_out": 0.0}
     [s] = fc.early_starts([room], hours, now=0.0)
     # 3 °C at 2 °C/h slowed by 18 % (6 °C colder): 1.83 h → 110 min.
@@ -160,7 +160,8 @@ def test_an_early_start_for_a_raising_change():
 
 def test_no_early_start_for_a_falling_change_or_one_beyond_the_forecast():
     hours = [{"t": n * H, "outside": 0.0, "wind": 1.0} for n in range(24)]
-    down = {"room_id": "a", "room": "A", "now_temp": 21.0, "next_temp": 19.0, "change_at": 5 * H, "rate": 1.0,
+    down = {"room_id": "a", "room": "A", "now_temp": 21.0, "measured": 18.0, "next_temp": 19.0, "change_at": 5 * H,
+            "rate": 1.0,
             "rate_out": 0.0}
     far = {**down, "room_id": "b", "now_temp": 18.0, "next_temp": 21.0, "change_at": 30 * H}
     assert fc.early_starts([down, far], hours, now=0.0) == []
@@ -229,3 +230,16 @@ def test_a_forecast_is_read_in_celsius_and_metres_a_second_from_this_hour():
     hours = parse_forecast(rows, "°F", "mph", now)
     assert hours == [{"t": 1796036400.0, "outside": 0.0, "wind": None},
                      {"t": 1796040000.0, "outside": 5.0, "wind": 8.9}]
+
+
+def test_the_rise_is_from_what_the_room_measures_so_a_short_setback_is_kept():
+    hours = [{"t": n * H, "outside": 0.0, "wind": 1.0} for n in range(24)]
+    # A one-hour setback to 18: the room is still at 20.5, so 21 needs only half a degree.
+    room = {"room_id": "a", "room": "A", "now_temp": 18.0, "measured": 20.5, "next_temp": 21.0,
+            "change_at": 5 * H, "rate": 1.0, "rate_out": 0.0}
+    [s] = fc.early_starts([room], hours, now=0.0)
+    assert s["lead_min"] == 30
+    # Already within 0.3 °C of the next target: no early start.
+    assert fc.early_starts([{**room, "measured": 20.8}], hours, now=0.0) == []
+    # Nothing measured: nothing to work out from.
+    assert fc.early_starts([{**room, "measured": None}], hours, now=0.0) == []

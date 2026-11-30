@@ -109,6 +109,8 @@ const HOUSE = {
   boiler_link: window.PREVIEW_UNLINKED ? null : { entry_id: "boiler-entry", version: "0.1.11" },
   ufh_link: window.PREVIEW_UNLINKED ? null : { entry_id: "ufh-entry", version: "0.4.0" },
   mode: "schedule", away_until: null, away_temperature: 17,
+  // 0.23: House.to_dict() carries the forecast's settings too; a Season save must not send them back.
+  forecast_enabled: true, forecast_early_start: "suggest", forecast_boiler_flow: "suggest",
 };
 const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
 
@@ -544,7 +546,7 @@ const answer = (message) => {
   if (message.type === "room_thermostat/forecast/settings") {
     for (const k of ["early_start", "boiler_flow"]) if (k in message && !["suggest", "act"].includes(message[k])) throw { code: `invalid:${k}`, message: "Choose Suggest only or Act on its own." };
     window.__fcTouched = true;
-    for (const k of ["enabled", "early_start", "boiler_flow"]) if (k in message) FC[k] = message[k];
+    for (const k of ["enabled", "early_start", "boiler_flow"]) if (k in message) { FC[k] = message[k]; HOUSE[`forecast_${k}`] = message[k]; }
     return forecast();
   }
   if (message.type === "room_thermostat/rooms/update") {
@@ -564,6 +566,9 @@ const answer = (message) => {
     if ("mode" in h && !["schedule", "away", "off"].includes(h.mode)) throw { code: "invalid:mode", message: "Choose Schedule, Away or Off." };
     if (h.away_until != null && Date.parse(h.away_until) <= Date.now()) throw { code: "invalid:away_until", message: "Pick a time in the future." };
     if (h.away_temperature != null && (h.away_temperature < 5 || h.away_temperature > 25)) throw { code: "invalid:away_temperature", message: "Every room at: 5–25 °C." };
+    // As the server: these are booleans and words, and a number or null for them is refused.
+    if ("forecast_enabled" in h && typeof h.forecast_enabled !== "boolean") throw { code: "invalid:forecast_enabled", message: "Use the forecast must be on or off." };
+    for (const k of ["forecast_early_start", "forecast_boiler_flow"]) if (k in h && !["suggest", "act"].includes(h[k])) throw { code: `invalid:${k}`, message: "Choose Suggest only or Act on its own." };
     Object.assign(HOUSE, h);
     houseModeChanged();
     return { ...HOUSE };

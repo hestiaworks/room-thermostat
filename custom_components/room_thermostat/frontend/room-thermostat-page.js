@@ -546,6 +546,30 @@ const inputLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d
 const tomorrowAt18 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(18, 0, 0, 0); return d; };
 /** 17 → "17", 17.5 → "17.5" */
 const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+/** Epoch seconds of a wall-clock moment in a time zone (Home Assistant's), not the browser's. */
+const zoneFull = {};
+const zonedEpoch = (y, mo, d, h, tz) => {
+  const want = Date.UTC(y, mo - 1, d, h);
+  try {
+    const f = (zoneFull[tz || ""] ||= new Intl.DateTimeFormat("en-US", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }));
+    let t = want;
+    // The zone's offset at that moment, found by asking what its clock says; twice covers a DST edge.
+    for (let i = 0; i < 3; i++) {
+      const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+      const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second));
+      if (!Number.isFinite(wall)) throw new Error("unreadable");
+      if (wall === want) break;
+      t += want - wall;
+    }
+    return t / 1000;
+  } catch (_e) {
+    return new Date(y, mo - 1, d, h).getTime() / 1000;
+  }
+};
+/** Today (or another moment) as YYYY-MM-DD in a time zone. */
+const isoDayIn = (d, tz) => {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(d); } catch (_e) { return isoDay(d); }
+};
 /** A day's ISO date at a local hour, in seconds. */
 const dayT = (iso, hour) => { const [y, m, d] = String(iso).split("-").map(Number); return new Date(y, m - 1, d, hour).getTime() / 1000; };
 /** One decimal with a real minus sign: −2.7 */
@@ -2253,6 +2277,9 @@ class RoomThermostatPage extends HTMLElement {
     delete draft.mode;
     delete draft.away_until;
     delete draft.away_temperature;
+    // The forecast's settings are commands on Weather (forecast/settings), never this save:
+    // Number() would turn its true/"suggest" into 1/NaN, which the server refuses.
+    for (const key of Object.keys(draft)) if (key.startsWith("forecast_")) delete draft[key];
     return draft;
   }
 
@@ -3232,9 +3259,11 @@ class RoomThermostatPage extends HTMLElement {
       const to = new Date();
       const from = new Date(to.getTime() - 6 * 86400000);
       const wfrom = new Date(to.getTime() - 26 * 86400000);
-      this._hx = { span: "7d", compare: true, cmp: "previous", from: isoDay(from), to: isoDay(to),
-        rspan: "24h", rcompare: false, rcmp: "previous", rfrom: isoDay(from), rto: isoDay(to),
-        wspan: "30d", wfrom: isoDay(wfrom), wto: isoDay(to) };
+      const tz = this._hass?.config?.time_zone;
+      const day = (d) => isoDayIn(d, tz);
+      this._hx = { span: "7d", compare: true, cmp: "previous", from: day(from), to: day(to),
+        rspan: "24h", rcompare: false, rcmp: "previous", rfrom: day(from), rto: day(to),
+        wspan: "30d", wfrom: day(wfrom), wto: day(to) };
     }
     return this._hx;
   }
@@ -3244,11 +3273,22 @@ class RoomThermostatPage extends HTMLElement {
    * Stopping at Date.now() here made the question different at every render, so its answer,
    * filed under the question it was asked with, was never the one the screen looked for. */
   _customRange(from, to) {
-    const a = new Date(`${from}T00:00`);
-    const b = new Date(`${to}T00:00`);
-    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
-    b.setDate(b.getDate() + 1);
-    return b > a ? { start: a.getTime() / 1000, end: b.getTime() / 1000 } : null;
+    const parse = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "")); return m ? m.slice(1).map(Number) : null; };
+    const a = parse(from), b = parse(to);
+    if (!a || !b) return null;
+    // Midnights in Home Assistant's time zone, as every other time on the page.
+    const tz = this._hass?.config?.time_zone;
+    const start = zonedEpoch(a[0], a[1], a[2], 0, tz);
+    const end = zonedEpoch(b[0], b[1], b[2] + 1, 0, tz);
+    if (!(end > start)) return null;
+    // The server needs an hour of it to have happened; just after midnight today has less.
+    if (Math.min(end, Date.now() / 1000) - start < 3600) return { short: true };
+    return { start, end };
+  }
+
+  /** Why a custom range cannot be asked yet, in words. */
+  _rangeWhy(from, to) {
+    return this._customRange(from, to)?.short ? "Pick at least one hour: this range has not had an hour yet." : "Pick a first day on or before the last day.";
   }
 
   /** The question House · History asks, or null when the custom days make no sense. */
@@ -3257,7 +3297,7 @@ class RoomThermostatPage extends HTMLElement {
     const msg = { type: "room_thermostat/house_history", span: v.span };
     if (v.span === "custom") {
       const range = this._customRange(v.from, v.to);
-      if (!range) return null;
+      if (!range || range.short) return null;
       Object.assign(msg, range);
     }
     if (v.compare) msg.compare = v.cmp;
@@ -3270,7 +3310,7 @@ class RoomThermostatPage extends HTMLElement {
     const msg = { type: "room_thermostat/room_history", room_id: roomId, span: v.rspan };
     if (v.rspan === "custom") {
       const range = this._customRange(v.rfrom, v.rto);
-      if (!range) return null;
+      if (!range || range.short) return null;
       Object.assign(msg, range);
     }
     if (v.rcompare) msg.compare = v.rcmp;
@@ -3283,7 +3323,7 @@ class RoomThermostatPage extends HTMLElement {
     const msg = { type: "room_thermostat/weather", span: v.wspan };
     if (v.wspan === "custom") {
       const range = this._customRange(v.wfrom, v.wto);
-      if (!range) return null;
+      if (!range || range.short) return null;
       Object.assign(msg, range);
     }
     return msg;
@@ -3308,7 +3348,9 @@ class RoomThermostatPage extends HTMLElement {
       box.answers.set(key, { key, data });
       if (this._error === LOST) this._error = null;
     } catch (err) {
-      if (!had || had.error) box.answers.set(key, { key, error: errText(err) });
+      // A range shorter than an hour is refused as "Pick a start before the end."; say what is meant.
+      const short = errCode(err) === "invalid:start" && /before the end/i.test(errText(err)) && msg.end > msg.start;
+      if (!had || had.error) box.answers.set(key, { key, error: short ? "Pick at least one hour: this range has not had an hour yet." : errText(err) });
       if (errText(err) === LOST) this._error = LOST;
     }
     box.pending.delete(key);
@@ -3359,7 +3401,15 @@ class RoomThermostatPage extends HTMLElement {
     this._render();
     try {
       const data = await this._hass.callWS({ type: "room_thermostat/forecast/settings", ...patch });
-      if (data && typeof data === "object") this._fcAns = { data };
+      if (data && typeof data === "object") {
+        this._fcAns = { data };
+        // The house record carries the same settings; keep it in step so nothing stale is kept.
+        if (this._house) {
+          if (typeof data.enabled === "boolean") this._house.forecast_enabled = data.enabled;
+          if (data.parts?.early_start?.mode) this._house.forecast_early_start = data.parts.early_start.mode;
+          if (data.parts?.boiler_flow?.mode) this._house.forecast_boiler_flow = data.parts.boiler_flow.mode;
+        }
+      }
       if (this._error === LOST) this._error = null;
     } catch (err) {
       const code = errCode(err);
@@ -3461,7 +3511,7 @@ class RoomThermostatPage extends HTMLElement {
   historyTab() {
     const toolbar = this._historyToolbar();
     const msg = this._hhMsg();
-    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
+    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">${esc(this._rangeWhy(this._hv().from, this._hv().to))}</div></div></main>`;
     const hh = this._answer("house", JSON.stringify(msg));
     if (!hh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
     if (hh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(hh.error)}</div></div></main>`;
@@ -3580,7 +3630,7 @@ class RoomThermostatPage extends HTMLElement {
     const check = `<label class="check"><input type="checkbox" data-hx="rcompare"${v.rcompare ? " checked" : ""}>Compare with</label>`;
     const dd = this._dd("hx-rcmp", this._compareOptions(v.rspan, d), v.rcmp, { aria: "Comparison period", right: true, disabled: !v.rcompare });
     const toolbar = `<div class="toolbar">${ranges}${custom}${check}${dd}<span class="spacer"></span><span class="small">${d ? esc(RoomThermostatPage._period(d.start, d.end)) : ""}</span></div>`;
-    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
+    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">${esc(this._rangeWhy(v.rfrom, v.rto))}</div></div></main>`;
     if (!rh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
     if (rh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(rh.error)}</div></div></main>`;
     const cmp = v.rcompare && d.compare ? d.compare : null;
@@ -3729,7 +3779,7 @@ class RoomThermostatPage extends HTMLElement {
     const head = (data) => `<div class="sl">Weather and heating <span class="est">· ${esc(v.wspan === "custom" && data?.days?.length ? RoomThermostatPage._period(dayT(data.days[0].date, 0), dayT(data.days[data.days.length - 1].date, 24)) : `last ${{ "7d": 7, "30d": 30, "90d": 90 }[v.wspan] || ""} days`)}</span></div>`;
     const waiting = (text) => `<section>${head(null)}<div class="band"><div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div></div><div class="empty">${esc(text)}</div></div></section>`;
     const forecast = this._forecastSection(wx?.data);
-    if (!msg) return `<main>${toolbar}${waiting("Pick a first day on or before the last day.")}${forecast}</main>`;
+    if (!msg) return `<main>${toolbar}${waiting(this._rangeWhy(v.wfrom, v.wto))}${forecast}</main>`;
     if (!wx) return `<main>${toolbar}${waiting("Reading the weather…")}${forecast}</main>`;
     if (wx.error) return `<main>${toolbar}${waiting(wx.error)}${forecast}</main>`;
     const data = wx.data;

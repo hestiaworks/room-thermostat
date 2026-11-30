@@ -13,7 +13,8 @@ outside average and the hours each room heated. From it:
   none and the whole hour. Tomorrow is the sum over its hours, averaged over
   the rooms.
 - Start warming earlier: a room whose next scheduled change raises its target
-  starts it `rise ÷ rate` early, the rate being its median heating rate slowed
+  starts it `rise ÷ rate` early (the rise from the room's measured temperature;
+  none within 0.3 °C), the rate being its median heating rate slowed
   by 3 % for each 1 °C the forecast at the change is colder than the week the
   rate was measured in (between half and one and a half times as fast).
   Rounded up to 5 minutes, at most 3 hours, and only when it is 10 minutes or more.
@@ -39,6 +40,8 @@ MAX_LEAD_MIN = 180
 MIN_LEAD_MIN = 10
 LEAD_STEP_MIN = 5
 SLOWER_PER_C = 0.03
+# Already this close to the next target: no early start.
+NEAR_C = 0.3
 RATE_FACTOR = (0.5, 1.5)
 # Boiler flow before a cold night.
 LOOK_AHEAD_H = 12
@@ -160,15 +163,22 @@ def lead_minutes(rise: float, rate: float | None, rate_out: float | None, outsid
 
 
 def early_starts(rooms: list[dict[str, Any]], hours: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
-    """For each room ({room_id, room, now_temp, next_temp, change_at, rate, rate_out}), when to start its next change.
+    """For each room ({room_id, room, now_temp, measured, next_temp, change_at, rate, rate_out}), when to
+    start its next change.
 
-    Only a change that raises the target, still ahead, inside the forecast.
+    Only a change that raises the scheduled target, still ahead, inside the
+    forecast; the rise is from the measured temperature, and a room within
+    0.3 °C of the next target needs none.
     """
     out = []
     for r in rooms:
-        rise = r["next_temp"] - r["now_temp"]
+        measured = r.get("measured")
         hour = _at(hours, r["change_at"])
-        if rise <= 0 or r["change_at"] <= now or hour is None:
+        if r["next_temp"] <= r["now_temp"] or measured is None or r["change_at"] <= now or hour is None:
+            continue
+        # From what the room measures, so a short setback it has not cooled into is kept.
+        rise = r["next_temp"] - measured
+        if rise <= NEAR_C:
             continue
         lead = lead_minutes(rise, r.get("rate"), r.get("rate_out"), hour["outside"])
         if lead is None:

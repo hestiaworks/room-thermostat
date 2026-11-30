@@ -240,6 +240,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._applied: tuple[datetime, float] | None = None
         # The next change, started early by the forecast: (at, temperature).
         self._early: tuple[datetime, float] | None = None
+        # The scheduled target the early start replaced, to go back to if the schedule is switched off.
+        self._before_early: float | None = None
         self._decision: control.Decision | None = None
         self._floor_sent: dict[str, Any] | None = None
         # A device per room, so its thermostat and its demand sensor group
@@ -538,9 +540,14 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 self._applied = None
         cur = scheduled_now(self._room.schedule, now)
         if cur is None:
+            # The schedule went off during an early start: back to the target the schedule had then.
+            if self._early is not None and self._before_early is not None and self._hold is None \
+                    and self._heats_on_schedule():
+                self._set_heating_target(self._before_early)
             self._hold = None
             self._applied = None
             self._early = None
+            self._before_early = None
             return
         if self._hold is not None or not self._heats_on_schedule():
             self._early = None
@@ -549,7 +556,10 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         # The forecast may start the next change early (forecaster.py); a hold and the house mode still win.
         self._early = self._early_start(now)
         if self._early is not None:
+            self._before_early = temp
             start, temp = self._early
+        else:
+            self._before_early = None
         if self._applied != (start, temp):
             self._applied = (start, temp)
             self._set_heating_target(temp)

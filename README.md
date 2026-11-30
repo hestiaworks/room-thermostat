@@ -127,6 +127,23 @@ a number of minutes (or until the next change), and `room_thermostat.end_hold`
 goes back to the schedule at once. A schedule sets the heating target only;
 cooling is left alone.
 
+## Forecast
+
+Off until you switch it on (House · Weather → Forecast). It learns from the
+house's own history and starts by itself once it has 30 heating days with
+outside temperatures spread over at least 10 °C. Each part suggests until you
+let it act:
+
+- **Heating tomorrow:** hours of heating per room expected tomorrow, and how
+  close yesterday's prediction was.
+- **Start warming earlier on cold mornings:** a schedule change that raises a
+  room's target starts early by the rise divided by how fast the room warms,
+  slowed on cold days, at most 3 h.
+- **Boiler flow before a cold, windy night:** while a room is asking for
+  radiator heat, Room Thermostat asks the Boiler for at least 1 °C more flow for
+  each 2 °C the night will be colder than recent nights (+1 in strong wind, at
+  most +6). It never asks for heat on its own.
+
 ## House mode
 
 One choice for every room, on the Rooms page:

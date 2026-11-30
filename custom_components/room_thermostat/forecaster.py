@@ -21,6 +21,7 @@ act:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -48,6 +49,11 @@ LABEL = "Forecast: cold night"
 REFRESH = timedelta(hours=1)
 RENEW = timedelta(seconds=60)
 RATES_EVERY_S = 24 * 3600.0
+# A rates read that found nothing is tried again after this long.
+RATES_RETRY_S = 3600.0
+# How long a forecast may take before the last good one is used.
+FETCH_TIMEOUT_S = 15.0
+FLOW_RANGE = (20.0, 75.0)
 RATE_WINDOW_S = 7 * 86400.0
 KEEP_PREDICTIONS = 14
 STORAGE_KEY = f"{DOMAIN}.forecast"
@@ -76,6 +82,12 @@ def parse_forecast(rows: list[dict[str, Any]], temp_unit: str | None, wind_unit:
     return out[:fc.HOURS]
 
 
+def _unknown_flow(err: vol.Invalid) -> bool:
+    """Whether the boiler refused `flow` as a key it does not know (a Boiler before 0.1.17)."""
+    errors = err.errors if isinstance(err, vol.MultipleInvalid) else [err]
+    return any(list(e.path) == ["flow"] and "extra keys" in str(e.msg) for e in errors)
+
+
 class Forecaster:
     def __init__(self, hass: HomeAssistant, store) -> None:
         self.hass = hass
@@ -97,7 +109,11 @@ class Forecaster:
         self._enabled = False
         # Ready as of the last refresh: acting waits for one.
         self._ready = False
+        self._rates_tried_at: float | None = None
         self._unsubs: list = []
+        self._tasks: set[asyncio.Task] = set()
+        self._save_unsub = None
+        self._stopped = False
 
     # --- life -------------------------------------------------------------------------------------
 
@@ -111,6 +127,10 @@ class Forecaster:
         self._begun = {k: v for k, v in (data.get("begun") or {}).items()
                        if isinstance(v, dict) and {"change_at", "start_at", "temp"} <= set(v)}
         self._enabled = self.store.house.forecast_enabled
+        # Still asking the boiler when it last stopped (a crash, a power cut): take that back once.
+        self._asking = bool(data.get("asking"))
+        if self._asking:
+            self._track(self._cancel_left_over())
         self._unsubs.append(async_track_time_interval(self.hass, self._hourly, REFRESH))
         self._unsubs.append(async_track_time_interval(self.hass, self._renew, RENEW))
         self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL_ROOMS, self._house_changed))
@@ -120,19 +140,43 @@ class Forecaster:
             # Not at once: the weather entity may not be up yet.
             self._unsubs.append(async_call_later(self.hass, delay, self._hourly))
 
-    @callback
-    def async_stop(self) -> None:
+    async def async_stop(self) -> None:
+        """Stop for good: timers, running work and the boiler request all go; nothing is saved after."""
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._save_unsub is not None:
+            self._save_unsub()
+            self._save_unsub = None
+        for task in list(self._tasks):
+            task.cancel()
+        was_asking = self._asking
+        self._stopped = True
+        if was_asking and await self._call("cancel_heat", {"source": SOURCE}, stopping=True):
+            self._asking = False
+            await self._file.async_save(self._data())
+
+    async def _cancel_left_over(self) -> None:
+        """One cancel for a request left from before; the next tick asks again if it should."""
+        if await self._call("cancel_heat", {"source": SOURCE}):
+            self._asking = False
+            self._save_soon()
+
+    def _track(self, coro) -> None:
+        if self._stopped:
+            coro.close()
+            return
+        task = self.hass.async_create_background_task(coro, f"{DOMAIN} forecast")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     @callback
     def _hourly(self, _now=None) -> None:
-        self.hass.async_create_background_task(self.async_refresh(), f"{DOMAIN} forecast")
+        self._track(self.async_refresh())
 
     @callback
     def _renew(self, _now=None) -> None:
-        self.hass.async_create_task(self.async_tick_boiler())
+        self._track(self.async_tick_boiler())
 
     @callback
     def _demand_changed(self, _room_id: str, _demand: bool) -> None:
@@ -140,11 +184,24 @@ class Forecaster:
 
     def _data(self) -> dict[str, Any]:
         return {"predictions": self._predictions, "hours": self._hours, "fetched_at": self._fetched_at,
-                "from_flow": self._from_flow, "ready": self._ready, "begun": self._begun}
+                "from_flow": self._from_flow, "ready": self._ready, "begun": self._begun, "asking": self._asking}
 
     @callback
     def _save_soon(self) -> None:
-        self._file.async_delay_save(self._data, 1)
+        """Save a second from now, unless stopped by then."""
+        if self._stopped or self._save_unsub is not None:
+            return
+
+        @callback
+        def _due(_now=None) -> None:
+            self._save_unsub = None
+            self._track(self._save())
+
+        self._save_unsub = async_call_later(self.hass, 1, _due)
+
+    async def _save(self) -> None:
+        if not self._stopped:
+            await self._file.async_save(self._data())
 
     @callback
     def _house_changed(self) -> None:
@@ -179,14 +236,15 @@ class Forecaster:
         hours = None
         if entity_id:
             try:
-                answer = await self.hass.services.async_call(
-                    "weather", "get_forecasts", {"entity_id": entity_id, "type": "hourly"},
-                    blocking=True, return_response=True)
+                async with asyncio.timeout(FETCH_TIMEOUT_S):
+                    answer = await self.hass.services.async_call(
+                        "weather", "get_forecasts", {"entity_id": entity_id, "type": "hourly"},
+                        blocking=True, return_response=True)
                 state = self.hass.states.get(entity_id)
                 attrs = state.attributes if state else {}
                 rows = ((answer or {}).get(entity_id) or {}).get("forecast") or []
                 hours = parse_forecast(rows, attrs.get("temperature_unit"), attrs.get("wind_speed_unit"), now) or None
-            except Exception as err:  # noqa: BLE001 — no forecast is an answer, not an error
+            except (Exception, TimeoutError) as err:  # noqa: BLE001 — no forecast is an answer, not an error
                 _LOGGER.debug("No forecast from %s: %s", entity_id, err)
         if hours:
             self._hours, self._fetched_at = hours, now
@@ -198,9 +256,18 @@ class Forecaster:
         """Each room's median heating rate over the last week, and the outside meanwhile."""
         if self._rates_at is not None and now - self._rates_at < RATES_EVERY_S:
             return
-        self._rates_at = now
+        if self._rates_tried_at is not None and now - self._rates_tried_at < RATES_RETRY_S:
+            return
+        self._rates_tried_at = now
         ids = {room.id: self._climate(room.id) for room in self.store.rooms}
-        states = await history.async_states(self.hass, [x for x in ids.values() if x], now - RATE_WINDOW_S, now)
+        try:
+            states = await history.async_states(self.hass, [x for x in ids.values() if x], now - RATE_WINDOW_S, now)
+        except Exception as err:  # noqa: BLE001 — tried again within the hour
+            _LOGGER.debug("Heating rates could not be read: %s", err)
+            return
+        if not any(states.values()):
+            return
+        self._rates_at = now
         week = self._days()[-7:]
         outs = [d["out"] for d in week if d.get("out") is not None]
         rate_out = round(sum(outs) / len(outs), 1) if outs else None
@@ -259,12 +326,16 @@ class Forecaster:
             cur, nxt = scheduled_now(room.schedule, moment), next_change(room.schedule, moment)
             if cur is None or nxt is None:
                 continue
+            measured = state.attributes.get("current_temperature")
             out.append({"room_id": room.id, "room": room.name, "now_temp": cur[0], "next_temp": nxt[1],
+                        "measured": measured if isinstance(measured, (int, float)) else None,
                         "change_at": nxt[0].timestamp(), "rate": rate["rate"], "rate_out": rate["rate_out"]})
         return out
 
     async def async_refresh(self) -> None:
         """Fetch, learn, remember the prediction, and act."""
+        if self._stopped:
+            return
         now = dt_util.utcnow().timestamp()
         house = self.store.house
         if house.forecast_enabled:
@@ -281,6 +352,8 @@ class Forecaster:
             oldest = (today - timedelta(days=KEEP_PREDICTIONS)).isoformat()
             self._predictions = {k: v for k, v in self._predictions.items() if k >= oldest}
         self._plans = {s["room_id"]: s for s in got["early"]}
+        if self._stopped:
+            return
         await self._file.async_save(self._data())
         await self.async_tick_boiler(got)
 
@@ -328,6 +401,8 @@ class Forecaster:
         return flow["start"] <= now < flow["end"]
 
     async def async_tick_boiler(self, got: dict[str, Any] | None = None) -> None:
+        if self._stopped:
+            return
         now = dt_util.utcnow().timestamp()
         if got is None:
             if not self._asking and not self._acting("boiler_flow"):
@@ -337,41 +412,57 @@ class Forecaster:
         if self._boiler_should_ask(flow, now):
             await self._ask(flow)
         elif self._asking:
-            self._asking = False
-            await self._call("cancel_heat", {"source": SOURCE})
+            # Cleared only once the boiler has it; otherwise tried again on the next tick.
+            if await self._call("cancel_heat", {"source": SOURCE}):
+                self._asking = False
+                self._save_soon()
 
     async def _ask(self, flow: dict[str, Any]) -> None:
         at = dt_util.as_local(datetime.fromtimestamp(flow["coldest_at"], timezone.utc))
         reason = f"{flow['coldest']:.0f} °C at {at:%H:%M}" + (
             f", wind {flow['wind']:.0f} m/s" if flow.get("wind") is not None else "")
         data = {"source": SOURCE, "kind": "radiator", "label": LABEL, "reason": reason}
-        self._asking = True
+        if not self._asking:
+            self._asking = True
+            self._save_soon()
         if self._takes_flow:
+            to_flow = min(FLOW_RANGE[1], max(FLOW_RANGE[0], float(flow["to_flow"])))
             try:
+                if self._stopped:
+                    return
                 await self.hass.services.async_call("ebus_boiler", "request_heat",
-                                                    {**data, "flow": flow["to_flow"]}, blocking=True)
+                                                    {**data, "flow": to_flow}, blocking=True)
                 self._warned = False
                 return
             except HomeAssistantError as err:
-                if not self._warned:
-                    self._warned = True
-                    _LOGGER.warning("The forecast could not reach the boiler: %s", err)
+                self._warn(err)
                 return
-            except vol.Invalid:
+            except vol.Invalid as err:
+                if not _unknown_flow(err):
+                    # Refused for its value, not for being unknown: tried again on the next tick.
+                    self._warn(err)
+                    return
                 self._takes_flow = False
                 _LOGGER.warning("The boiler does not take a minimum flow; update Boiler (eBUS) to 0.1.17 or later. "
                                 "The forecast asks it for heat without one")
         await self._call("request_heat", data)
 
-    async def _call(self, service: str, data: dict) -> None:
+    def _warn(self, err: Exception) -> None:
+        if not self._warned:
+            self._warned = True
+            _LOGGER.warning("The forecast could not reach the boiler: %s", err)
+
+    async def _call(self, service: str, data: dict, stopping: bool = False) -> bool:
+        """True once the boiler has it."""
+        if self._stopped and not stopping:
+            return False
         try:
             await self.hass.services.async_call("ebus_boiler", service, data, blocking=True)
         except (HomeAssistantError, vol.Invalid) as err:
-            if not self._warned:
-                self._warned = True
-                _LOGGER.warning("The forecast could not reach the boiler: %s", err)
-            return
+            self._warn(err)
+            return False
         self._warned = False
+        return True
 
     # --- what the page shows ----------------------------------------------------------------------
 

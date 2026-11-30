@@ -178,6 +178,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if entry_type(entry) == ENTRY_HUB:
             async_unregister_page(hass)
             hass.data.get(DOMAIN, {}).pop("store", None)
+            hass.data.get(DOMAIN, {}).pop("forecast", None)
     return unloaded
 
 

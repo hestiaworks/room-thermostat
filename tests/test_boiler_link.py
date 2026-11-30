@@ -50,7 +50,7 @@ async def test_link_stores_boiler_entry(hass):
     entry, _ = await house(hass)
     response = await link(hass)
     assert response["entry_id"] == entry.entry_id
-    assert response["version"] == "0.22.1"
+    assert response["version"] == "0.23.0"
     assert hass.data[DOMAIN]["store"].house.boiler_link == {"entry_id": "boiler", "version": "0.1.0"}
 
 

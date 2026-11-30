@@ -75,7 +75,9 @@ async def house(hass, freezer, local="2026-11-30 03:00", days=40, schedule=SCHED
     store = hass.data[DOMAIN]["store"]
     await store.async_update_house({"outdoor_sensor": "weather.home"})
     room = await store.async_add_room({"name": "Bedroom", "temperature_sensor": "sensor.bedroom_temperature",
-                                       "heaters": ["switch.radiator"], "schedule": schedule})
+                                       "heaters": ["switch.radiator"], "schedule": schedule,
+                                       # The clock jumps hours here; the one reading must not go stale.
+                                       "stale_minutes": 1440})
     await hass.async_block_till_done()
     await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": "climate.bedroom", "hvac_mode": "heat"},
                                    blocking=True)
@@ -408,3 +410,167 @@ async def test_heating_rates_come_from_the_recorded_week(hass, freezer):
     # 19 → 21.5 over two hours of heating, and the week's outside from the day log.
     assert forecaster._rates[room.id]["rate"] == pytest.approx(1.25, abs=0.01)
     assert forecaster._rates[room.id]["rate_out"] is not None
+
+
+# ---- review fixes ------------------------------------------------------------------------------------------
+
+
+async def test_a_failed_cancel_is_tried_again_on_the_next_tick(hass, freezer):
+    _r, calls = await cold_night(hass, freezer)
+    failing = {"on": True}
+
+    async def cancel(call):
+        calls.append((call.service, dict(call.data)))
+        if failing["on"]:
+            from homeassistant.exceptions import HomeAssistantError
+            raise HomeAssistantError("boiler busy")
+
+    hass.services.async_register("ebus_boiler", "cancel_heat", cancel)
+    calls.clear()
+    await calling(hass, freezer, False)
+    assert ours(calls)[-1][0] == "cancel_heat"
+    assert hass.data[DOMAIN]["forecast"]._asking is True
+    failing["on"] = False
+    calls.clear()
+    await tick(hass, freezer, timedelta(seconds=61))
+    assert ours(calls) == [("cancel_heat", {"source": SOURCE})]
+    assert hass.data[DOMAIN]["forecast"]._asking is False
+
+
+async def test_unloading_cancels_the_request_and_stops_for_good(hass, freezer):
+    _r, calls = await cold_night(hass, freezer)
+    forecaster = hass.data[DOMAIN]["forecast"]
+    calls.clear()
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ours(calls) == [("cancel_heat", {"source": SOURCE})]
+    assert "forecast" not in hass.data[DOMAIN]
+    # Stopped: nothing it is still holding may ask again or save.
+    calls.clear()
+    await forecaster.async_refresh()
+    await forecaster.async_tick_boiler()
+    assert ours(calls) == []
+
+
+async def test_a_request_still_asking_at_a_restart_is_cancelled_once_on_start(hass, freezer, hass_storage):
+    _r, calls = await cold_night(hass, freezer)
+    await tick(hass, freezer, timedelta(seconds=5))
+    assert hass_storage["room_thermostat.forecast"]["data"]["asking"] is True
+    # A crash: the stored record still says it was asking.
+    forecaster = hass.data[DOMAIN]["forecast"]
+    for unsub in forecaster._unsubs:
+        unsub()
+    forecaster._unsubs.clear()
+    forecaster._stopped = True
+    from custom_components.room_thermostat.forecaster import Forecaster
+
+    calls.clear()
+    fresh = Forecaster(hass, hass.data[DOMAIN]["store"])
+    await fresh.async_start()
+    await hass.async_block_till_done()
+    assert ("cancel_heat", {"source": SOURCE}) in ours(calls)
+    fresh._stopped = True
+    await fresh.async_stop()
+
+
+async def test_the_refresh_task_is_cancelled_on_unload(hass, freezer):
+    import asyncio
+
+    await house(hass, freezer)
+    started = asyncio.Event()
+
+    async def slow(call):
+        started.set()
+        await asyncio.Event().wait()
+
+    hass.services.async_register("weather", "get_forecasts", slow, supports_response=SupportsResponse.ONLY)
+    forecaster = hass.data[DOMAIN]["forecast"]
+    await hass.data[DOMAIN]["store"].async_update_house({"forecast_enabled": True})
+    await started.wait()
+    [task] = list(forecaster._tasks)
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert task.cancelled() or task.done()
+
+
+async def test_turning_the_schedule_off_during_an_early_start_goes_back(hass, freezer):
+    room, _forecaster = await house(hass, freezer)
+    fake_weather(hass, [0.0] * 48)
+    await ask(hass, type="room_thermostat/forecast/settings", enabled=True, early_start="act")
+    await tick(hass, freezer, timedelta(hours=1, minutes=31))
+    assert attrs(hass)["temperature"] == 21.0
+    await hass.data[DOMAIN]["store"].async_update_room(room.id, {"schedule": {**SCHEDULE, "on": False}})
+    await hass.async_block_till_done()
+    assert (attrs(hass)["temperature"], attrs(hass)["early_start"]) == (19.0, None)
+
+
+async def test_a_flow_the_boiler_refuses_for_its_value_keeps_flow_and_tries_again(hass, freezer, caplog):
+    strict = vol.Schema({vol.Required("source"): str, vol.Required("kind"): str, vol.Optional("label"): str,
+                         vol.Optional("reason"): str, vol.Optional("flow"): vol.All(float, vol.Range(max=42))})
+    caplog.set_level(logging.WARNING)
+    _r, calls = await cold_night(hass, freezer, schema=strict)
+    forecaster = hass.data[DOMAIN]["forecast"]
+    # 44 is refused for its value, not for being unknown: no request without flow, flow kept.
+    assert [d for s, d in ours(calls) if s == "request_heat"] == []
+    assert forecaster._takes_flow is True
+    assert "does not take a minimum flow" not in caplog.text
+
+
+async def test_the_flow_sent_is_kept_within_the_boilers_range(hass, freezer):
+    _r, calls = await cold_night(hass, freezer)
+    forecaster = hass.data[DOMAIN]["forecast"]
+    forecaster._from_flow = 10.0
+    calls.clear()
+    await forecaster.async_refresh()
+    assert [d["flow"] for s, d in ours(calls) if s == "request_heat"] == [20.0]
+
+
+async def test_a_rates_read_that_found_nothing_is_tried_again_within_the_hour(hass, freezer, monkeypatch):
+    from custom_components.room_thermostat import history
+
+    _room, forecaster = await house(hass, freezer)
+    forecaster._rates, forecaster._rates_at = {}, None
+    reads = []
+
+    async def nothing(_hass, ids, start, end):
+        reads.append(end)
+        return {}
+
+    monkeypatch.setattr(history, "async_states", nothing)
+    now = dt_util.utcnow().timestamp()
+    await forecaster._update_rates(now)
+    assert forecaster._rates_at is None
+    await forecaster._update_rates(now + 600)  # not on every page load
+    assert len(reads) == 1
+    await forecaster._update_rates(now + 3601)
+    assert len(reads) == 2
+
+
+async def test_a_forecast_that_does_not_answer_is_given_up_on(hass, monkeypatch):
+    """Real time here (no frozen clock), so the timeout can run out."""
+    import asyncio
+
+    from custom_components.room_thermostat import forecaster as module
+
+    entry = MockConfigEntry(domain=DOMAIN, title="Room Thermostat", data={CONF_ENTRY_TYPE: ENTRY_HUB})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.data[DOMAIN]["store"].async_update_house({"outdoor_sensor": "weather.home"})
+    hass.states.async_set("weather.home", "cloudy", {"temperature": 4.0})
+
+    async def hang(call):
+        await asyncio.Event().wait()
+
+    hass.services.async_register("weather", "get_forecasts", hang, supports_response=SupportsResponse.ONLY)
+    monkeypatch.setattr(module, "FETCH_TIMEOUT_S", 0.05)
+    forecaster = hass.data[DOMAIN]["forecast"]
+    now = dt_util.utcnow().timestamp()
+    good = [{"t": now + n * H, "outside": 4.0, "wind": 1.0} for n in range(48)]
+    forecaster._hours, forecaster._fetched_at = list(good), None
+    conn = await asyncio.wait_for(ask(hass, type="room_thermostat/forecast"), 5)
+    assert len(conn.result["hours"]) == 48  # the last good one
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
