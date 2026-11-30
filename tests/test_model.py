@@ -197,3 +197,23 @@ def test_sensors_and_windows_are_entity_lists_without_repeats():
     assert refuse({"windows": ["not an entity"]})[0] == "windows"
     assert refuse({"windows": ["binary_sensor.a", "binary_sensor.a"]})[0] == "windows"
     assert refuse({"extra_sensors": ["sensor.b"], "windows": ["binary_sensor.a"]}) is None
+
+
+def test_the_forecast_is_off_and_only_suggests_by_default():
+    from custom_components.room_thermostat.model import House
+
+    house = House.from_dict({"mode": "schedule"})
+    assert (house.forecast_enabled, house.forecast_early_start, house.forecast_boiler_flow) == (False, "suggest", "suggest")
+    assert House.from_dict(house.to_dict()) == house
+
+
+def test_the_forecast_settings_are_checked():
+    from custom_components.room_thermostat.model import forecast_refusal, house_refusal
+
+    assert forecast_refusal({"enabled": True, "early_start": "act", "boiler_flow": "suggest"}) is None
+    assert forecast_refusal({"enabled": "yes"})[0] == "enabled"
+    assert forecast_refusal({"early_start": "sometimes"})[0] == "early_start"
+    assert forecast_refusal({"boiler_flow": None})[0] == "boiler_flow"
+    # The house record's own names are checked the same way when the house is saved.
+    assert house_refusal({"forecast_boiler_flow": "always"})[0] == "forecast_boiler_flow"
+    assert house_refusal({"forecast_enabled": 1})[0] == "forecast_enabled"

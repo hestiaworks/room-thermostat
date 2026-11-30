@@ -58,6 +58,25 @@ def _buckets_for(seconds: float) -> int:
     return 96 if seconds <= 2 * 86_400 else min(180, max(24, int(seconds // 3600)))
 
 
+def _custom_window(connection, msg, now: float) -> tuple[float, float] | None:
+    """A custom range: an hour or more, starting within the last 400 days, ending no later than now.
+    None, with the refusal sent, when it is not one."""
+    start, end = msg.get("start"), min(msg.get("end") or now, now)
+    if start is None or end - start < 3600:
+        connection.send_error(msg["id"], "invalid:start", "Pick a start before the end.")
+        return None
+    if start < now - KEEP_DAYS * 86400:
+        connection.send_error(msg["id"], "invalid:start", f"Pick a start within the last {KEEP_DAYS} days.")
+        return None
+    return start, end
+
+
+_CUSTOM = {
+    vol.Optional("start"): vol.Coerce(float),
+    vol.Optional("end"): vol.Coerce(float),
+}
+
+
 def _merge(primary: list, fallback: list) -> list:
     return [p if p is not None else f for p, f in zip(primary, fallback)]
 
@@ -161,13 +180,10 @@ async def ws_house_history(hass, connection, msg) -> None:
         return
     now = dt_util.utcnow().timestamp()
     if msg["span"] == "custom":
-        start, end = msg.get("start"), min(msg.get("end") or now, now)
-        if start is None or end - start < 3600:
-            connection.send_error(msg["id"], "invalid:start", "Pick a start before the end.")
+        window = _custom_window(connection, msg, now)
+        if window is None:
             return
-        if start < now - KEEP_DAYS * 86400:
-            connection.send_error(msg["id"], "invalid:start", f"Pick a start within the last {KEEP_DAYS} days.")
-            return
+        start, end = window
     else:
         end = now
         start = end - SPANS[msg["span"]]
@@ -184,8 +200,14 @@ async def ws_house_history(hass, connection, msg) -> None:
     if msg.get("compare"):
         shift = (end - start) if msg["compare"] == "previous" else YEAR_S
         c_start, c_end = start - shift, end - shift
+        # The earlier period's lines, on as many buckets as this one's, for the faint lines and "was" values.
+        c_series = await history.async_series(hass, [w for w in wanted if w], c_start, c_end)
+        c_states = await history.async_states(hass, [src["outdoor"]], c_start, c_end) if src["outdoor"] else {}
         compare = {"kind": msg["compare"], "start": c_start, "end": c_end,
-                   **(await async_table(hass, store, c_start, c_end))}
+                   **(await async_table(hass, store, c_start, c_end)),
+                   "series": {room_id: history.bucket(c_series.get(room["sensor"] or "", []), c_start, c_end, count)
+                              for room_id, room in src["rooms"].items()},
+                   "outdoor": _outdoor_line(src["outdoor"], c_states, c_series, c_start, c_end, count)}
     connection.send_result(msg["id"], {
         "start": start, "end": end, "buckets": count,
         "outdoor": _outdoor_line(src["outdoor"], outdoor_states, series, start, end, count),
@@ -201,10 +223,16 @@ async def ws_house_history(hass, connection, msg) -> None:
 @websocket_api.websocket_command({
     vol.Required("type"): "room_thermostat/room_history",
     vol.Required("room_id"): str,
-    vol.Required("span"): vol.In(list(SPANS)),
+    vol.Required("span"): vol.In([*SPANS, "custom"]),
+    **_CUSTOM,
+    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year"])),
 })
 async def ws_room_history(hass, connection, msg) -> None:
-    """One room: temperature, target, humidity, when each heat source ran, and how the room heats and cools."""
+    """One room: temperature, target, humidity, when each heat source ran, and how the room heats and cools.
+
+    With `compare`, the same lines and figures for the period before (or the
+    same weeks last year), on the same buckets shifted back.
+    """
     try:
         store = _store(hass)
     except ValueError as err:
@@ -214,12 +242,31 @@ async def ws_room_history(hass, connection, msg) -> None:
     if room is None:
         connection.send_error(msg["id"], "not_found", "No such room.")
         return
+    now = dt_util.utcnow().timestamp()
+    if msg["span"] == "custom":
+        window = _custom_window(connection, msg, now)
+        if window is None:
+            return
+        start, end = window
+    else:
+        end = now
+        start = end - SPANS[msg["span"]]
+    count = BUCKETS.get(msg["span"]) or _buckets_for(end - start)
     src = sources(hass, store)
+    lines = await _room_lines(hass, store, room, src, start, end, count, rates=True)
+    compare = None
+    if msg.get("compare"):
+        shift = (end - start) if msg["compare"] == "previous" else YEAR_S
+        before = await _room_lines(hass, store, room, src, start - shift, end - shift, count, rates=False)
+        compare = {"kind": msg["compare"], "start": start - shift, "end": end - shift,
+                   **{k: before[k] for k in ("temp", "target", "humidity", "outdoor", "heating", "figures", "ac_ran")}}
+    connection.send_result(msg["id"], {"start": start, "end": end, "buckets": count, **lines, "compare": compare})
+
+
+async def _room_lines(hass, store, room, src, start: float, end: float, count: int, rates: bool) -> dict[str, Any]:
     mine = src["rooms"][room.id]
-    end = dt_util.utcnow().timestamp()
-    start = end - SPANS[msg["span"]]
-    count = BUCKETS[msg["span"]]
-    rate_start = min(start, end - RATE_WINDOW_S)
+    now = dt_util.utcnow().timestamp()
+    rate_start = min(start, end - RATE_WINDOW_S) if rates else start
 
     series = await history.async_series(
         hass, [x for x in (room.temperature_sensor, room.humidity_sensor, src["outdoor"], mine["demand"]) if x], start, end)
@@ -269,12 +316,30 @@ async def ws_room_history(hass, connection, msg) -> None:
                 ac_ran += (t1 - t0) / 3600.0
         ac_ran = round(ac_ran, 2)
 
-    horizon = end - history.keep_seconds(hass) + 3600.0
+    horizon = now - history.keep_seconds(hass) + 3600.0
     if start >= horizon:
         figures = {**room_figures(climate, start, end), "source": "states"}
     else:
         table = await async_table(hass, store, start, end)
         figures = {**table["rooms"].get(room.id, {}), "source": table["source"]}
+
+    hum = []
+    for t, s, _a in states.get(room.humidity_sensor or "", []):
+        try:
+            hum.append((t, float(s)))
+        except (TypeError, ValueError):
+            continue
+    out: dict[str, Any] = {
+        "temp": temp, "target": target,
+        "humidity": _bucket(series.get(room.humidity_sensor or "", [])) if room.humidity_sensor else None,
+        "outdoor": _outdoor_line(src["outdoor"], states, series, start, end, count),
+        "heating": _spans(heating, start, end),
+        "lanes": lanes,
+        "figures": figures,
+        "ac_ran": ac_ran,
+    }
+    if not rates:
+        return out
 
     outdoor = [weather_sample(t, src["outdoor"], s, a) for t, s, a in states.get(src["outdoor"] or "", [])]
 
@@ -283,33 +348,17 @@ async def ws_room_history(hass, connection, msg) -> None:
 
     rates_from = [x for x in climate if x.t >= end - RATE_WINDOW_S] or climate[-1:]
     notes = []
-    hum = []
-    for t, s, _a in states.get(room.humidity_sensor or "", []):
-        try:
-            hum.append((t, float(s)))
-        except (TypeError, ValueError):
-            continue
     for kind, test in (("wet", lambda v: v > WET), ("dry", lambda v: v < DRY)):
         spell = longest_spell(hum, start, end, test) if hum else None
         if spell and spell[1] - spell[0] >= SPELL_S:
             notes.append({"kind": kind, "from": spell[0], "to": spell[1]})
-
-    connection.send_result(msg["id"], {
-        "start": start, "end": end, "buckets": count,
-        "temp": temp, "target": target,
-        "humidity": _bucket(series.get(room.humidity_sensor or "", [])) if room.humidity_sensor else None,
-        "outdoor": _outdoor_line(src["outdoor"], states, series, start, end, count),
-        "heating": _spans(heating, start, end),
-        "lanes": lanes,
-        "figures": figures,
-        "ac_ran": ac_ran,
-        "rates": {
-            "heat": heating_rate(rates_from, end),
-            "cool": cooling_rate(rates_from, outdoor, night, end),
-            "over": overshoot(rates_from, end),
-        },
-        "humidity_notes": notes,
-    })
+    out["rates"] = {
+        "heat": heating_rate(rates_from, end),
+        "cool": cooling_rate(rates_from, outdoor, night, end),
+        "over": overshoot(rates_from, end),
+    }
+    out["humidity_notes"] = notes
+    return out
 
 
 async def _forecast(hass: HomeAssistant, entity_id: str | None) -> list[dict[str, Any]] | None:
@@ -338,7 +387,8 @@ async def _forecast(hass: HomeAssistant, entity_id: str | None) -> list[dict[str
 @websocket_api.async_response
 @websocket_api.websocket_command({
     vol.Required("type"): "room_thermostat/weather",
-    vol.Required("span"): vol.In(list(WEATHER_DAYS)),
+    vol.Required("span"): vol.In([*WEATHER_DAYS, "custom"]),
+    **_CUSTOM,
 })
 async def ws_weather(hass, connection, msg) -> None:
     """A row per day — outside, wind, cloud, heating, cooling, inside — and what they add up to."""
@@ -350,11 +400,18 @@ async def ws_weather(hass, connection, msg) -> None:
     src = sources(hass, store)
     now = dt_util.utcnow().timestamp()
     today = _local_date(now)
-    first = today - timedelta(days=WEATHER_DAYS[msg["span"]] - 1)
+    if msg["span"] == "custom":
+        window = _custom_window(connection, msg, now)
+        if window is None:
+            return
+        # Whole local days, from the one the start falls in to the one the end does.
+        first, last = _local_date(window[0]), _local_date(window[1] - 1)
+    else:
+        first, last = today - timedelta(days=WEATHER_DAYS[msg["span"]] - 1), today
     log = _log(hass)
-    kept = {row["date"]: row for row in (log.rows(first, today) if log else [])}
+    kept = {row["date"]: row for row in (log.rows(first, last) if log else [])}
     horizon = now - history.keep_seconds(hass) + 3600.0
-    recent = [first + timedelta(days=n) for n in range((today - first).days + 1)]
+    recent = [first + timedelta(days=n) for n in range((last - first).days + 1)]
     recent = [d for d in recent if d.isoformat() not in kept and bounds(d)[0] >= horizon]
     kept.update(await async_rows_from_states(hass, store, recent, until=now))
 
@@ -363,7 +420,7 @@ async def ws_weather(hass, connection, msg) -> None:
         return round(sum(values) / len(values), 2) if values else None
 
     days = []
-    for n in range((today - first).days + 1):
+    for n in range((last - first).days + 1):
         day = first + timedelta(days=n)
         row = kept.get(day.isoformat())
         if row is None:
@@ -397,7 +454,49 @@ async def ws_weather(hass, connection, msg) -> None:
     })
 
 
+def _forecaster(hass: HomeAssistant):
+    return hass.data.get(DOMAIN, {}).get("forecast")
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+@websocket_api.websocket_command({vol.Required("type"): "room_thermostat/forecast"})
+async def ws_forecast(hass, connection, msg) -> None:
+    """The forecast section: state, progress, the next 48 hours, tomorrow, yesterday and the three parts."""
+    forecaster = _forecaster(hass)
+    if forecaster is None:
+        connection.send_error(msg["id"], "not_configured", "Room Thermostat is not set up")
+        return
+    connection.send_result(msg["id"], await forecaster.async_payload())
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+@websocket_api.websocket_command({
+    vol.Required("type"): "room_thermostat/forecast/settings",
+    vol.Optional("enabled"): object,
+    vol.Optional("early_start"): object,
+    vol.Optional("boiler_flow"): object,
+})
+async def ws_forecast_settings(hass, connection, msg) -> None:
+    """Switch the forecast on or off, and let each part act or only suggest. Answers with the forecast."""
+    from .model import forecast_refusal
+
+    forecaster = _forecaster(hass)
+    if forecaster is None:
+        connection.send_error(msg["id"], "not_configured", "Room Thermostat is not set up")
+        return
+    given = {k: msg[k] for k in ("enabled", "early_start", "boiler_flow") if k in msg}
+    refusal = forecast_refusal(given)
+    if refusal:
+        connection.send_error(msg["id"], f"invalid:{refusal[0]}", refusal[1])
+        return
+    if given:
+        await _store(hass).async_update_house({f"forecast_{k}": v for k, v in given.items()})
+    connection.send_result(msg["id"], await forecaster.async_payload())
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_house_history, ws_room_history, ws_weather):
+    for command in (ws_house_history, ws_room_history, ws_weather, ws_forecast, ws_forecast_settings):
         websocket_api.async_register_command(hass, command)

@@ -149,6 +149,10 @@ class House:
     mode: str = "schedule"
     away_until: str | None = None  # ISO 8601 with offset
     away_temperature: float = 17.0
+    # 0.23: the forecast (forecast.py), off until switched on; each part only suggests until set to act.
+    forecast_enabled: bool = False
+    forecast_early_start: str = "suggest"
+    forecast_boiler_flow: str = "suggest"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> House:
@@ -379,4 +383,20 @@ def house_refusal(data: dict[str, Any], now: datetime | None = None) -> tuple[st
         return "outdoor_sensor", "Choose the outdoor sensor from the list."
     for field, words in _ranged(data, _HOUSE_NUMBERS).items():
         return field, words
+    return forecast_refusal(data)
+
+
+FORECAST_PARTS = ("suggest", "act")
+
+
+def forecast_refusal(data: dict[str, Any]) -> tuple[str, str] | None:
+    """The first thing wrong with the forecast's settings, as (field, sentence)."""
+    for field, key in (("enabled", "forecast_enabled"),):
+        for name in (field, key):
+            if name in data and not isinstance(data[name], bool):
+                return name, "Use the forecast must be on or off."
+    for field, key in (("early_start", "forecast_early_start"), ("boiler_flow", "forecast_boiler_flow")):
+        for name in (field, key):
+            if name in data and data[name] not in FORECAST_PARTS:
+                return name, "Choose Suggest only or Act on its own."
     return None

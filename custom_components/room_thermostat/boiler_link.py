@@ -89,6 +89,14 @@ class BoilerLink:
         as its thermostat last worked it out; the room's make-up until then."""
         return self.hass.data.get(DOMAIN, {}).get(room.id, {}).get("kind") or heat_kind(room)
 
+    def radiator_calling(self) -> bool:
+        """Whether any room is asking the boiler for radiator heat now."""
+        for room_id, demand in self._demand.items():
+            room = self.store.room(room_id)
+            if demand and room is not None and self._kind(room) == "radiator":
+                return True
+        return False
+
     def _source(self, room: Room) -> str:
         return f"{DOMAIN}.{room.id}" + ("_floor" if self._kind(room) == "floor" else "")
 

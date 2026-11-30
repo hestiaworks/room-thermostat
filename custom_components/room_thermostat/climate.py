@@ -238,6 +238,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._hold_next = False
         # The (period start, temperature) last put into the target.
         self._applied: tuple[datetime, float] | None = None
+        # The next change, started early by the forecast: (at, temperature).
+        self._early: tuple[datetime, float] | None = None
         self._decision: control.Decision | None = None
         self._floor_sent: dict[str, Any] | None = None
         # A device per room, so its thermostat and its demand sensor group
@@ -426,6 +428,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             "scheduled_target": (cur[0] if (cur := scheduled_now(self._room.schedule, dt_util.now())) else None),
             "next_change": ({"at": nxt[0].isoformat(), "temp": nxt[1]} if (nxt := self._next_change()) else None),
             "hold": dict(self._hold) if self._hold else None,
+            "early_start": ({"change_at": self._early[0].isoformat(), "temp": self._early[1]} if self._early else None),
             # 0.22: what the page draws for sensors, windows and the heat sources.
             "sensor_count": len(self._sensors),
             "sensors": self._readings(),
@@ -537,13 +540,31 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         if cur is None:
             self._hold = None
             self._applied = None
+            self._early = None
             return
         if self._hold is not None or not self._heats_on_schedule():
+            self._early = None
             return
         temp, start = cur
+        # The forecast may start the next change early (forecaster.py); a hold and the house mode still win.
+        self._early = self._early_start(now)
+        if self._early is not None:
+            start, temp = self._early
         if self._applied != (start, temp):
             self._applied = (start, temp)
             self._set_heating_target(temp)
+
+    def _early_start(self, now: datetime) -> tuple[datetime, float] | None:
+        """(the next change, its temperature) when the forecast has started it early."""
+        forecaster = self.hass.data[DOMAIN].get("forecast")
+        plan = forecaster.early_start(self._room_id, now.timestamp()) if forecaster else None
+        nxt = self._next_change()
+        if plan is None or nxt is None:
+            return None
+        # Only the change it was worked out for: an edited schedule waits for the next refresh.
+        if abs(nxt[0].timestamp() - plan["change_at"]) >= 1 or nxt[1] != plan["temp"]:
+            return None
+        return nxt
 
     async def async_hold(self, temperature: float, minutes: int | None = None) -> None:
         nxt = self._next_change()

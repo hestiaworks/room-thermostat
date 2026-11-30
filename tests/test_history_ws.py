@@ -276,3 +276,85 @@ async def test_the_day_log_does_not_ask_again_for_days_it_found_empty(hass, monk
     await log.async_catch_up()
     await log.async_catch_up()
     assert len(asked) == 1
+
+
+# ---- 0.23: custom ranges and comparisons on Room · History and House · Weather ------------------------------
+
+
+@pytest.mark.recorder
+async def test_room_history_takes_a_custom_range(hass, freezer):
+    room_id = await _record(hass, freezer)
+    now = dt_util.utcnow().timestamp()
+    conn = await _ask(hass, type="room_thermostat/room_history", room_id=room_id, span="custom",
+                      start=now - 6 * H, end=now + 3 * H)
+    assert conn.error is None, conn.error
+    result = conn.result
+    # The end is capped at now; up to two days is drawn in 96 buckets.
+    assert (result["start"], result["end"], result["buckets"]) == (now - 6 * H, now, 96)
+    assert (result["figures"]["cold"], result["figures"]["warm"]) == (19.0, 21.5)
+    assert result["compare"] is None
+
+
+@pytest.mark.recorder
+async def test_room_history_refuses_a_custom_range_it_cannot_draw(hass):
+    room_id = await _house(hass)
+    now = dt_util.utcnow().timestamp()
+    for start, end in ((now, now - 10), (now - 1800, now), (now - 401 * 86400, now), (None, now)):
+        msg = {"start": start, "end": end} if start is not None else {"end": end}
+        conn = await _ask(hass, type="room_thermostat/room_history", room_id=room_id, span="custom", **msg)
+        assert conn.error["code"] == "invalid:start", (start, end)
+
+
+@pytest.mark.recorder
+async def test_room_history_compares_with_the_period_before(hass, freezer):
+    room_id = await _record(hass, freezer)
+    now = dt_util.utcnow().timestamp()
+    conn = await _ask(hass, type="room_thermostat/room_history", room_id=room_id, span="custom",
+                      start=now - 3.5 * H, end=now, compare="previous")
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert (compare["kind"], compare["start"], compare["end"]) == ("previous", now - 7 * H, now - 3.5 * H)
+    assert len(compare["temp"]) == conn.result["buckets"]
+    # The three and a half hours before: 19 °C from the first reading, then 21.5 two hours in.
+    assert (compare["figures"]["cold"], compare["figures"]["warm"]) == (19.0, 21.5)
+    assert set(compare) >= {"target", "humidity", "outdoor", "heating", "figures"}
+    # Last year was not recorded: nothing, not zeroes.
+    conn = await _ask(hass, type="room_thermostat/room_history", room_id=room_id, span="24h", compare="last_year")
+    assert conn.result["compare"]["kind"] == "last_year"
+    assert all(v is None for v in conn.result["compare"]["temp"])
+
+
+@pytest.mark.recorder
+async def test_weather_takes_a_custom_range_of_whole_days(hass, freezer):
+    await _record(hass, freezer)
+    now = dt_util.utcnow().timestamp()
+    today = dt_util.now().date()
+    start = dt_util.start_of_local_day(today - timedelta(days=2)).timestamp() + 5 * H
+    conn = await _ask(hass, type="room_thermostat/weather", span="custom", start=start, end=now)
+    assert conn.error is None, conn.error
+    days = conn.result["days"]
+    assert [d["date"] for d in days] == [(today - timedelta(days=n)).isoformat() for n in (2, 1, 0)]
+    assert days[-1]["today"] is True
+    conn = await _ask(hass, type="room_thermostat/weather", span="custom", start=now - 401 * 86400, end=now)
+    assert conn.error["code"] == "invalid:start"
+
+
+@pytest.mark.recorder
+async def test_house_history_compare_has_the_earlier_periods_lines(hass, freezer):
+    room_id = await _record(hass, freezer)
+    now = dt_util.utcnow().timestamp()
+    conn = await _ask(hass, type="room_thermostat/house_history", span="custom",
+                      start=now - 3.5 * H, end=now, compare="previous")
+    assert conn.error is None, conn.error
+    result, compare = conn.result, conn.result["compare"]
+    assert (compare["start"], compare["end"]) == (now - 7 * H, now - 3.5 * H)
+    # Room id to one value per bucket, as many buckets as the main lines.
+    assert set(compare["series"]) == {room_id}
+    assert len(compare["series"][room_id]) == result["buckets"] == len(compare["outdoor"])
+    known = [v for v in compare["series"][room_id] if v is not None]
+    assert known and set(known) <= {19.0, 21.5}
+    # The outside held at what the weather entity said.
+    assert {v for v in compare["outdoor"] if v is not None} == {2.0}
+    # No comparison asked: none sent.
+    conn = await _ask(hass, type="room_thermostat/house_history", span="24h")
+    assert conn.result["compare"] is None

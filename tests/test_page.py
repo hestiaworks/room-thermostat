@@ -378,14 +378,17 @@ def test_each_screen_asks_its_own_command(source: str):
 
 
 def test_a_gap_in_a_series_breaks_the_line(source: str):
-    path = between(source, "  static _path(points, y, width = 1000) {", "  /** Time labels")
-    assert "value === null" in path
+    path = between(source, "  static path(points, w, y) {", "  /** Values of the points")
+    assert "v === null" in path
     assert "open = false" in path
 
 
 def test_a_room_can_be_hidden_from_the_all_rooms_chart(source: str):
-    assert 'data-act="hx-room"' in source
-    assert "click a room to hide it" in source
+    """0.23: a legend chip per room and Outside, as the canvas draws them."""
+    chart = between(source, "  _houseChart(data, rooms, cmp) {", "  _perRoom(")
+    assert "legend: [...rooms" in chart
+    assert '{ id: "out", label: "Outside", swc: "sw odash"' in chart
+    assert 'data-act="ck-series"' in source
 
 
 def test_the_per_room_table_has_the_canvas_columns_and_compare_figures(source: str):
@@ -396,16 +399,146 @@ def test_the_per_room_table_has_the_canvas_columns_and_compare_figures(source: s
 
 def test_a_figure_the_record_cannot_give_says_so_rather_than_a_number(source: str):
     assert "Below target is known for" in source
-    assert "Needs about one heating season of data" in source
-    assert 'status sev offline">Preview' in source
     assert "needs ${e.needed} heating days, has ${e.heating_days}" in source
+    # 0.23: the forecast is real now; its "Coming later" preview is gone.
+    assert "Needs about one heating season of data" not in source
+    assert 'status sev offline">Preview' not in source
 
 
 def test_weather_series_can_be_turned_off_and_a_day_read(source: str):
-    assert 'data-act="hx-wxs"' in source
-    assert 'data-act="hx-day"' in source
-    assert "Tap a day to read it." in source
+    chart = between(source, "  _wxChart(data) {", "  _wxStats(data) {")
+    for series in ('id: "out"', 'id: "heat"', 'id: "ins"'):
+        assert series in chart
+    assert "unit: 86400" in chart  # the window moves and zooms by whole days
+    assert 'hint: "Tap a day to read it"' in chart
 
 
 def test_the_status_bar_inset_adds_to_the_app_bar_rather_than_eating_it(source: str):
     assert "min-height:calc(56px + env(safe-area-inset-top, 0px))" in source
+
+
+# --- 0.23: one chart kit, whole house confirm, schedule on Now, forecast -------------------------
+
+
+def kit(source: str) -> str:
+    return between(source, "// Chart kit — one chart", "// ===================================================== end of the Chart kit")
+
+
+def test_the_chart_kit_is_one_self_contained_block(source: str):
+    """Copied whole into the Boiler and Underfloor heating pages later: it may not reach into this page."""
+    block = kit(source)
+    assert "const CK_STYLES = `" in block and "class ChartKit {" in block
+    for page_thing in ("this._hass", "this._s.", "this._root", "RoomThermostatPage", "HX_", "dayLabel(", "hhmm(", "num1(", "number("):
+        assert page_thing not in block, page_thing
+    # It escapes with its own helper, not the page's.
+    assert re.search(r"[^.a-zA-Z_]esc\(", block.replace("static esc(", "")) is None
+    assert "${STYLES}${CK_STYLES}" in source
+
+
+def test_every_chart_is_drawn_by_the_kit(source: str):
+    for key in ('this._ck.html("house"', 'this._ck.html("room"', 'this._ck.html("wx"', 'this._ck.html("fc"'):
+        assert key in source, key
+
+
+def test_the_kit_moves_zooms_reads_and_toggles_as_the_boiler_chart_does(source: str):
+    block = kit(source)
+    for words in ('aria-label="Earlier"', 'aria-label="Zoom out"', 'aria-label="Zoom in"', 'aria-label="Later"',
+                  'data-act="ck-pick"', 'data-act="ck-series"', 'data-act="ck-reset"', 'class="bc-read" aria-live="polite"',
+                  'class="cx"', "‹ › to move, − + to zoom · or drag the chart", "e.ctrlKey || e.metaKey", "pinch0"):
+        assert words in block, words
+    assert 'this._root.addEventListener("wheel", (e) => this._ck.wheel(e), { passive: false })' in source
+    assert 'this._root.addEventListener("pointermove", (e) => this._ck.move(e))' in source
+    assert 'if (act.startsWith("ck-")) { this._ck.click(act, v); return; }' in source
+
+
+def test_what_a_chart_shows_survives_a_redraw(source: str):
+    """A live state update redraws the page; zoom, the moment read and hidden series live in the kit, not the HTML."""
+    constructor = between(source, "constructor() {", "set hass(")
+    assert "this._ck = new ChartKit(" in constructor
+    block = kit(source)
+    assert "this.st[key] ||= { span: null, off: 0, at: null, hidden: new Set() }" in block
+    # A new range resets the view, never a reading.
+    hx = between(source, "  _hxClick(act, v) {", "  _hxDd(key, value) {")
+    assert 'this._ck.reset("house")' in hx and 'this._ck.reset("room")' in hx and 'this._ck.reset("wx")' in hx
+
+
+def test_a_drag_is_not_a_tap(source: str):
+    block = kit(source)
+    assert "Date.now() - this.dragEnd < 400" in block
+
+
+def test_comparisons_draw_faint_lines_and_was_values(source: str):
+    house = between(source, "  _houseChart(data, rooms, cmp) {", "  _perRoom(")
+    assert 'stroke-opacity=".35"' in house and "was = " in house
+    room = between(source, "  _roomChart(room, d, cmp) {", "  // ---- House · Weather")
+    assert "cmp?.temp" in room and "was = " in room
+    kpis = between(source, "  _roomKpis(room, d, cmp) {", "  _roomRates(")
+    assert "was ${esc(was)}" in kpis
+
+
+def test_room_history_and_weather_ask_for_custom_ranges(source: str):
+    rh = between(source, "  _rhMsg(roomId) {", "  /** The question House · Weather asks. */")
+    assert 'v.rspan === "custom"' in rh and "msg.compare = v.rcmp" in rh
+    wx = between(source, "  _wxMsg() {", "  /**\n   * Ask the server once")
+    assert 'v.wspan === "custom"' in wx
+    assert '[["7d", "7 d"], ["30d", "30 d"], ["90d", "90 d"], ["custom", "Custom"]]' in source
+    assert "_customRange(v.rfrom, v.rto)" in rh
+
+
+def test_room_history_shows_outside_on_its_chart_rather_than_its_own(source: str):
+    assert "_roomOutside" not in source
+    room = between(source, "  _roomChart(room, d, cmp) {", "  // ---- House · Weather")
+    for words in ('label: "Room °C"', 'label: "Target"', 'label: "Humidity % (right)"', 'label: "Outside °C"', 'label: "Heating on"', "40–60 % humidity", " ran</span>"):
+        assert words in room, words
+
+
+def test_away_and_off_ask_first_and_schedule_does_not(source: str):
+    pick = between(source, "  _pickHouseMode(mode) {", "  async _hmConfirm() {")
+    assert 'mode === "schedule" || mode === cur' in pick
+    assert "this._s.hmPend = mode" in pick
+    assert "callWS" not in pick.replace("this._houseUpdate({ mode })", "")
+    section = between(source, "  _houseModeSection(house, hmode, heldCount = 0) {", "  _boilerList(")
+    for words in ('<div class="sl">Whole house</div>', "Set every room to", "Go away", "Turn heating off in all", "Turn off", "Cancel", '"pend"', "still applies."):
+        assert words in section, words
+
+
+def test_a_pending_away_sends_nothing_until_confirmed(source: str):
+    hm = between(source, "  _hmInput(el, type) {", "  async _houseUpdate(patch) {")
+    pending = hm[: hm.index('    if (field === "away_until") {\n      if (type !== "change") return;\n      const at = new Date(el.value);\n      if (!el.value || Number.isNaN(at.getTime())) return;\n      if (at.getTime()')]
+    assert "this._hmDraft" in pending and "_houseUpdate" not in pending
+
+
+def test_the_schedule_is_edited_on_now_with_its_own_save(source: str):
+    settings = between(source, "  roomSettings() {", "  // ---- House · Season")
+    assert "_scheduleSection" not in source and "data-period" not in settings.split("  _scheduleEditor() {")[0]
+    today = between(source, "  _todaySchedule(sc, room) {", "  /** The canvas's window notice")
+    assert 'data-act="sched-edit"' in today
+    editor = between(source, "  _scheduleEditor() {", "  // ---- House · Season")
+    for words in ('data-act="sched-cancel">Cancel', 'data-act="sched-save"', "Schedule on", "Add period", "Small setback for a floor-heated room"):
+        assert words in editor, words
+    save = between(source, "  async _schedSave() {", "  _schedDays(v) {")
+    assert "schedProblem(s)" in save and save.index("schedProblem(s)") < save.index("callWS")
+    assert "room: { schedule }" in save
+    assert 'errCode(err).startsWith("invalid:")' in save
+
+
+def test_a_settings_save_never_sends_an_old_schedule(source: str):
+    payload = between(source, "  roomPayload() {", "  async _delete() {")
+    assert "delete draft.schedule" in payload
+
+
+def test_the_forecast_is_the_canvases(source: str):
+    fc = between(source, "  _forecastSection(wxData) {", "\n}\n")
+    for words in ("Use the forecast", 'role="switch"', "Collecting · ", "heating days", "needs a ", "Starts by itself once enough is collected.",
+                  "Collecting runs even while the forecast is off.", "The forecast is fetched every hour.", 'role="progressbar"',
+                  "Heating tomorrow", "Start warming earlier on cold mornings", "Boiler flow before a cold, windy night",
+                  "Suggest only", "Act on its own", "Waiting for enough data", "The forecast is switched off",
+                  "Predicted heating · hours per hour, house average", "Outside · forecast", 'latest: " · now"'):
+        assert words in fc, words
+    assert '"room_thermostat/forecast"' in source and '"room_thermostat/forecast/settings"' in source
+
+
+def test_forecast_settings_are_commands_with_refusals_at_the_part(source: str):
+    fs = between(source, "  async _fcSet(patch) {", "  _hxClick(act, v) {")
+    assert 'code.startsWith("invalid:")' in fs and "this._fcErr" in fs
+    assert "this._draft" not in fs

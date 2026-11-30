@@ -329,6 +329,34 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
 .xax.dual{margin-right:40px}
 .lanes.dual{padding-right:40px}
 .sw.edge{border:1px solid var(--line)}
+/* 0.23, from the canvas: whole house confirm, schedule edited on Now, forecast, the chart kit's weather strips */
+.bp{--c-out:#E0C25A}
+.bp.light{--c-out:#8C6A00}
+.seg button.pend{background:var(--wash);color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent)}
+.seg button:disabled{color:var(--disabled);cursor:default}
+.seg button.on:disabled{background:var(--raised);color:var(--muted)}
+.hm .row.confirm{background:var(--wash);box-shadow:inset 3px 0 0 var(--accent);padding:12px 16px}
+.hm .row.confirm .grow > div:first-child{font-weight:600}
+.sedit-days{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sedit-foot{justify-content:flex-end}
+.tog{flex:none;display:inline-flex;align-items:center;gap:10px;background:none;border:0;padding:0;cursor:pointer;color:var(--ink);font:600 13px/1 Barlow}
+.tog .track{position:relative;width:44px;height:26px;border-radius:13px;background:var(--raised);border:1px solid var(--line);transition:background .15s}
+.tog .track::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+.tog.on .track{background:var(--accent);border-color:var(--accent)}
+.tog.on .track::after{transform:translateX(18px);background:var(--on-accent)}
+.tog:focus-visible .track{outline:2px solid var(--accent);outline-offset:2px}
+.tog:disabled{opacity:.6;cursor:default}
+.fc-prog{height:6px;background:var(--raised);border-radius:3px;overflow:hidden;margin:10px 0 8px;max-width:420px}
+.fc-prog > div{height:100%;background:var(--c-floor)}
+.fp-ctl{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.fp-for{margin-top:4px}
+.fpart .grow > .sub{margin-top:4px}
+.cdates{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cdates .inp{width:auto;min-width:0}
+.ck.wxk{--pr:44px}
+.ck .wx-g{position:relative;height:22px;margin:6px var(--pr) 0 var(--pl)}
+.ck .wx-gk{margin:10px var(--pr) 0 var(--pl)}
+.ck .wx-cl{position:absolute;right:4px;color:var(--c-ac)}
 @container page (max-width:640px){
  .wx-stack{margin-right:0;padding:4px 16px 0;--pl:50px;--pr:16px}
  .wx-rl{display:none}
@@ -384,6 +412,11 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
  .notice{padding:12px 16px}
  .prose{padding:14px 16px}
  .bp input,.bp select{font-size:16px}
+ .fp-ctl{flex-basis:100%;justify-content:space-between}
+ .hm .row.confirm > .grow{flex-basis:100%}
+ .hm .row.confirm > .btn.quiet{margin-left:auto}
+ .cdates{flex-basis:100%}
+ .cdates .inp{flex:1 1 110px;width:auto}
 }
 `;
 
@@ -512,6 +545,13 @@ const isoLocal = (d) => {
 const inputLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${hhmm(d)}`;
 const tomorrowAt18 = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(18, 0, 0, 0); return d; };
 /** 17 → "17", 17.5 → "17.5" */
+const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+/** A day's ISO date at a local hour, in seconds. */
+const dayT = (iso, hour) => { const [y, m, d] = String(iso).split("-").map(Number); return new Date(y, m - 1, d, hour).getTime() / 1000; };
+/** One decimal with a real minus sign: −2.7 */
+/** A whole number as it is, anything else to one decimal, with a real minus sign: −5, −2.7 */
+const numT = (x) => (Number.isInteger(Number(x)) ? `${x < 0 ? "−" : ""}${Math.abs(x)}` : num1(Number(x)));
+const num1 = (x) => { const r = Math.round(x * 10) / 10; return `${r < 0 ? "−" : ""}${Math.abs(r).toFixed(1)}`; };
 const plainT = (v) => (Number.isInteger(Number(v)) ? String(Number(v)) : Number(v).toFixed(1));
 /** loop 5 · loops 1–4 · loops 1, 3 */
 const loopsLabel = (nums) => {
@@ -645,7 +685,7 @@ const HX_INFO = {
   coolRate: ["Cooling rate", "How fast the room loses heat with all heating off, measured overnight and shown with the outside temperature at the time. Rooms that cool fastest lose the most heat, often through a door or window. Later this tells the system how early to start heating before a schedule change."],
   overshoot: ["Overshoot after heating stops", "How far the room keeps rising after its heat source switches off. A heated floor keeps releasing heat for hours after the valve closes, so it often overshoots by half a degree or more; radiators barely do. This is the data a later \"close early\" feature learns from."],
   wxRooms: ["Rooms that feel the cold most", "For each room: how many more hours its heating runs for every 1 °C colder outside, and how much more on windy days. A room high on this list loses heat fastest. It is the place to look for draughts or missing insulation, and it shows whether a fix worked."],
-  wxForecast: ["Forecast and suggestions", "Once the house has a full heating season of data, the next 48 hours are predicted from the Met.no forecast and how the house reacted to similar weather before. The suggestions below are examples of what it will say. They stay suggestions until you switch them to automatic."],
+  wxForecast: ["Forecast", "The next 48 hours are predicted from the Met.no forecast and how this house reacted to similar weather before. It needs 30 heating days that cover at least a 10 °C spread of outside temperatures; until then it only collects. It is off until you switch it on, and each part only suggests until you set it to act on its own."],
 };
 
 /** Where an address points. Old addresses (#house, #history) still open the screen they meant. */
@@ -660,6 +700,376 @@ const parseRoute = (hash) => {
 const hashOf = (r) => (r.view === "house" ? `#house/${r.tab}`
   : r.view === "room" ? (r.id === "new" ? "#rooms/new" : `#rooms/${encodeURIComponent(r.id)}/${r.tab}`) : "#rooms");
 
+// =================================================================================================
+// Chart kit — one chart that behaves as the Boiler History chart does: ‹ − + › to move and zoom,
+// drag (and pinch) to move, Ctrl/⌘ + wheel to zoom, double-click to show everything, tap a column
+// to read every visible series (with "was" values when comparing), a crosshair, and legend chips
+// that switch series on and off. Self-contained, so it can be copied whole into the Boiler and
+// Underfloor heating pages: add CK_STYLES to the page's styles, make one `new ChartKit({ render })`,
+// send it the stack's pointer, wheel and dblclick events and every click whose data-act starts
+// with "ck-". A chart is drawn with `kit.html(key, config)`; what it shows (zoom, the moment being
+// read, hidden series) is kept per key in the kit, so a live update redraws without losing it.
+// =================================================================================================
+const CK_STYLES = `
+.ck{--pl:34px;--pr:0px;position:relative}
+.ck.dual{--pr:40px}
+.ck-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:10px}
+.ck-top > .small{flex:1 1 260px;min-width:0}
+.ck-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.seg.zoom button{min-width:36px;font-size:16px;padding:0 10px}
+.seg.zoom button:disabled{color:var(--disabled);cursor:default}
+.bc-read{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-height:40px;padding:8px 12px;background:var(--canvas);border:1px solid var(--line);margin-bottom:14px;font:400 13px/1.3 Barlow}
+.bc-t{font:500 13px/1 'Roboto Mono',monospace;color:var(--ink)}
+.bc-v{display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}
+.bc-v b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.bc-v .was{font-size:12px}
+.bc-v.wrap{white-space:normal;display:inline}
+.ck-stack{position:relative;touch-action:pan-y;cursor:grab;-webkit-user-select:none;user-select:none}
+.ck-stack.dragging{cursor:grabbing}
+.ck-pt{font:600 12px/1.3 Barlow;color:var(--muted);margin:14px 0 6px var(--pl)}
+.ck-pt:first-child{margin-top:0}
+.ck-pt .small{font-weight:400}
+.ck-p{position:relative;margin:0 var(--pr) 0 var(--pl)}
+.ck-p svg{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+.ck-y{position:absolute;left:calc(-1 * var(--pl));width:calc(var(--pl) - 6px);text-align:right;font:400 11px/1 Barlow;color:var(--muted);transform:translateY(-50%);white-space:nowrap}
+.ck-y.r{left:auto;right:calc(-1 * var(--pr));width:calc(var(--pr) - 6px);text-align:left}
+.ck-rl{position:absolute;left:calc(100% + 6px);transform:translateY(-50%);font:600 12px/1 Barlow;white-space:nowrap}
+.ck-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font:400 13px/1.45 Barlow;color:var(--muted)}
+.ck-lanes{display:flex;flex-direction:column;gap:6px;margin:12px var(--pr) 0 0}
+.ck-lane{display:grid;grid-template-columns:var(--pl) minmax(0,1fr);align-items:center}
+.ck-lane .ln{font:600 10px/1 Barlow;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);overflow:hidden;white-space:nowrap}
+.ck-lane svg{display:block;width:100%;height:12px;background:var(--raised)}
+.cx{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--ink);opacity:.6;pointer-events:none;z-index:2}
+.csnap{position:absolute;top:0;bottom:0;left:var(--pl);right:var(--pr);display:flex;z-index:3}
+.csnap button{flex:1;min-width:0;border:0;background:transparent;padding:0;cursor:crosshair}
+.csnap button:hover{background:rgba(127,127,127,.08)}
+.csnap button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ck-xax{position:relative;height:14px;margin:8px var(--pr) 0 var(--pl);font:400 11px/1 Barlow;color:var(--muted)}
+.ck-xax span{position:absolute;top:0;white-space:nowrap}
+.lg{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:2px;padding:4px 8px;color:var(--muted);font:400 12px/1 Barlow;cursor:pointer}
+.lg.off{opacity:.55;text-decoration:line-through}
+.lg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lg-hint{align-self:center}
+.charthint{color:var(--muted);font:400 12px/1.4 Barlow;margin-left:auto;align-self:center}
+.sw.dash{background:none;border-top:2px dashed var(--c-set);height:0}
+.sw.odash{background:none;border-top:2px dashed var(--c-out);height:0}
+.sw.fdash{background:none;border-top:2px dashed var(--c-floor);height:0}
+@container page (max-width:760px){
+ .charthint{margin-left:0;flex-basis:100%}
+ .ck-xax span.alt{display:none}
+ .ck.slim{--pr:0px}
+ .ck.slim .ck-rl{display:none}
+}
+`;
+
+class ChartKit {
+  /** host: { render() } — the page redraws itself; the kit only keeps what each chart shows. */
+  constructor(host) {
+    this.host = host;
+    this.st = {};
+    this.cfg = {};
+    this.g = null;
+    this.moved = false;
+    this.dragEnd = 0;
+  }
+
+  static esc(v) {
+    return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  /** What one chart shows: span and offset from the end (seconds), the moment read, hidden series. */
+  state(key) {
+    return (this.st[key] ||= { span: null, off: 0, at: null, hidden: new Set() });
+  }
+
+  /** A new range: show all of it and read the default moment again. Hidden series stay hidden. */
+  reset(key) {
+    const s = this.state(key);
+    Object.assign(s, { span: null, off: 0, at: null });
+  }
+
+  _clamp(key) {
+    const s = this.state(key), c = this.cfg[key];
+    if (!c) return s;
+    const full = Math.max(1, c.end - c.start);
+    const min = Math.min(c.min || full, full);
+    let span = s.span == null ? full : Math.min(Math.max(s.span, min), full);
+    if (c.unit) span = Math.min(full, Math.max(c.unit, Math.round(span / c.unit) * c.unit));
+    s.span = span >= full ? null : span;
+    let off = Math.min(Math.max(s.off, 0), full - span);
+    if (c.unit) off = Math.round(off / c.unit) * c.unit;
+    s.off = Math.min(Math.max(off, 0), full - span);
+    return s;
+  }
+
+  /** The window being shown: t0…t1 and x(t) across a 1000-wide plot. */
+  win(key) {
+    const c = this.cfg[key];
+    const s = this._clamp(key);
+    const full = Math.max(1, c.end - c.start);
+    const span = s.span == null ? full : s.span;
+    const t1 = c.end - s.off, t0 = t1 - span;
+    return { t0, t1, span, full, off: s.off, hidden: s.hidden,
+      x: (t) => ((t - t0) / span) * 1000, f: (t) => (t - t0) / span,
+      atStart: s.off >= full - span - 0.5, atEnd: s.off <= 0.5 };
+  }
+
+  // ---- clicks: ck-nav (key:how), ck-pick (key:t), ck-series (key:id), ck-reset (key) ----------
+
+  click(act, v) {
+    const i = v.indexOf(":");
+    const key = i < 0 ? v : v.slice(0, i), arg = i < 0 ? "" : v.slice(i + 1);
+    if (!this.cfg[key]) return;
+    const s = this.state(key);
+    if (act === "ck-pick") {
+      // A drag ends on a column; that is not a tap.
+      if (Date.now() - this.dragEnd < 400) return;
+      s.at = Number(arg);
+    } else if (act === "ck-series") {
+      s.hidden.has(arg) ? s.hidden.delete(arg) : s.hidden.add(arg);
+    } else if (act === "ck-reset") {
+      this.reset(key);
+    } else if (act === "ck-nav") {
+      const w = this.win(key);
+      if (arg === "back") s.off = w.off + w.span / 2;
+      else if (arg === "fwd") s.off = w.off - w.span / 2;
+      else {
+        const span = arg === "in" ? w.span / 2 : w.span * 2;
+        // Zoom about the moment being read; with none, the right edge stays put.
+        const mid = s.at != null && s.at >= w.t0 && s.at <= w.t1 ? s.at : null;
+        s.span = span;
+        s.off = mid == null ? w.off : this.cfg[key].end - (mid + span / 2);
+      }
+    }
+    this._clamp(key);
+    this.host.render();
+  }
+
+  // ---- gestures --------------------------------------------------------------------------------
+
+  down(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck]) return;
+    const key = stack.dataset.ck;
+    if (!this.g || this.g.key !== key) this.g = { key, pointers: new Map() };
+    const g = this.g;
+    g.pointers.set(e.pointerId, { x: e.clientX, x0: e.clientX });
+    for (const p of g.pointers.values()) p.x0 = p.x;
+    const w = this.win(key);
+    g.start = { span: w.span, off: w.off, width: stack.getBoundingClientRect().width || 1 };
+    if (g.pointers.size === 2) { const [p, q] = [...g.pointers.values()]; g.pinch0 = Math.abs(p.x - q.x) || 1; }
+    this.moved = false;
+  }
+
+  move(e) {
+    const g = this.g;
+    if (!g || !g.pointers.has(e.pointerId)) return;
+    g.pointers.get(e.pointerId).x = e.clientX;
+    const s = this.state(g.key);
+    if (g.pointers.size === 1) {
+      const dx = e.clientX - g.pointers.get(e.pointerId).x0;
+      if (Math.abs(dx) < 6 && !this.moved) return;
+      this.moved = true;
+      g.drag = true;
+      s.span = g.start.span;
+      s.off = g.start.off + (dx / g.start.width) * g.start.span; // drag right = back in time
+    } else if (g.pointers.size === 2 && g.pinch0) {
+      const [p, q] = [...g.pointers.values()];
+      this.moved = true;
+      g.drag = true;
+      s.span = g.start.span * (g.pinch0 / (Math.abs(p.x - q.x) || 1));
+    }
+    this._clamp(g.key);
+    this._frame ||= requestAnimationFrame(() => { this._frame = null; this.host.render(); });
+  }
+
+  up(e) {
+    const g = this.g;
+    if (!g) return;
+    g.pointers.delete(e.pointerId);
+    if (!g.pointers.size) {
+      const was = g.drag;
+      this.g = null;
+      if (was) { this.dragEnd = Date.now(); this.moved = false; this.host.render(); }
+    }
+  }
+
+  wheel(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck] || !(e.ctrlKey || e.metaKey)) return; // plain scrolling scrolls the page
+    e.preventDefault();
+    const w = this.win(stack.dataset.ck);
+    this.state(stack.dataset.ck).span = w.span * (e.deltaY > 0 ? 1.25 : 1 / 1.25);
+    this._clamp(stack.dataset.ck);
+    this.host.render();
+  }
+
+  dbl(e) {
+    const stack = e.target.closest?.("[data-ck]");
+    if (!stack || !this.cfg[stack.dataset.ck]) return;
+    this.reset(stack.dataset.ck);
+    this.host.render();
+  }
+
+  // ---- helpers for the charts' own drawing -----------------------------------------------------
+
+  /** Evenly spaced values over start…end as [t, v] at each bucket's middle. */
+  static buckets(values, start, end) {
+    const n = (values || []).length;
+    const step = (end - start) / Math.max(1, n);
+    return (values || []).map((v, i) => [start + (i + 0.5) * step, typeof v === "number" && Number.isFinite(v) ? v : null]);
+  }
+
+  /** The point nearest t, within `within` seconds; null when there is none or it has no value. */
+  static at(points, t, within = Infinity) {
+    if (!points || !points.length) return null;
+    let lo = 0, hi = points.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid][0] < t) lo = mid + 1; else hi = mid; }
+    const cand = [points[lo], points[lo - 1]].filter(Boolean).sort((a, b) => Math.abs(a[0] - t) - Math.abs(b[0] - t))[0];
+    return cand && Math.abs(cand[0] - t) <= within ? cand : null;
+  }
+
+  /** Path data for the points inside the window (one either side), broken where nothing was recorded. */
+  static path(points, w, y) {
+    const out = [];
+    let open = false;
+    const n = (points || []).length;
+    for (let i = 0; i < n; i++) {
+      const [t, v] = points[i];
+      const next = points[i + 1], prev = points[i - 1];
+      if (t < w.t0 && !(next && next[0] >= w.t0)) continue;
+      if (t > w.t1 && !(prev && prev[0] <= w.t1)) continue;
+      if (v === null || v === undefined) { open = false; continue; }
+      out.push(`${open ? "L" : "M"}${w.x(t).toFixed(1)} ${y(v).toFixed(1)}`);
+      open = true;
+    }
+    return out.join(" ");
+  }
+
+  /** Values of the points inside the window. */
+  static seen(points, w) {
+    return (points || []).filter(([t, v]) => t >= w.t0 && t <= w.t1 && typeof v === "number").map(([, v]) => v);
+  }
+
+  /** Spans [a, b] as rects across the plot. */
+  static spans(spans, w, height, fill) {
+    return (spans || []).filter(([a, b]) => b > w.t0 && a < w.t1).map(([a, b]) => {
+      const x0 = Math.max(0, w.x(a)), x1 = Math.min(1000, w.x(b));
+      return `<rect x="${x0.toFixed(1)}" y="0" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${height}" fill="${fill}"></rect>`;
+    }).join("");
+  }
+
+  /** A tick ladder: lo…hi in `step`s, with y(v) for a plot `height` high. */
+  static scale(lo, hi, height, step) {
+    const y = (v) => height - ((v - lo) / Math.max(1e-9, hi - lo)) * height;
+    const ticks = [];
+    for (let v = hi; v >= lo - 1e-9; v -= step) ticks.push({ v: Math.round(v * 100) / 100, y: y(v), top: `${((y(v) / height) * 100).toFixed(2)}%` });
+    return { lo, hi, y, ticks };
+  }
+
+  static grid(ticks, extra = "") {
+    return ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"${extra}></line>`).join("");
+  }
+
+  static ylabs(ticks, fmt, right = false) {
+    return ticks.map((t) => `<div class="ck-y${right ? " r" : ""}" style="top:${t.top}">${ChartKit.esc(fmt(t.v))}</div>`).join("");
+  }
+
+  static two(n) { return String(n).padStart(2, "0"); }
+
+  /** Clock-aligned time labels for the window, as the Underfloor heating page's _clockAxis. */
+  static axis(w, { now = null } = {}) {
+    const D = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const hours = w.span / 3600;
+    const marks = [];
+    const d = new Date(w.t0 * 1000);
+    const hm = (x) => `${ChartKit.two(x.getHours())}:${ChartKit.two(x.getMinutes())}`;
+    if (hours <= 80) {
+      const every = hours <= 3 ? 0.5 : hours <= 8 ? 1 : hours <= 30 ? 3 : 12;
+      d.setMinutes(0, 0, 0);
+      for (let t = d.getTime() / 1000; t <= w.t1; t += 1800) {
+        const x = new Date(t * 1000), h = x.getHours() + x.getMinutes() / 60;
+        if (t < w.t0 || Math.abs(h / every - Math.round(h / every)) > 1e-6) continue;
+        marks.push([t, every >= 12 ? `${D[x.getDay()]} ${hm(x)}` : hm(x)]);
+      }
+    } else {
+      const days = w.span / 86400;
+      const every = days <= 10 ? 1 : days <= 20 ? 2 : days <= 45 ? 5 : days <= 100 ? 14 : 30;
+      d.setHours(12, 0, 0, 0);
+      const marksAll = [];
+      for (; d.getTime() / 1000 <= w.t1; d.setDate(d.getDate() + 1)) if (d.getTime() / 1000 >= w.t0) marksAll.push(new Date(d));
+      // Counted back from the latest day, so the newest day is always labelled.
+      marksAll.reverse().forEach((x, k) => { if (k % every === 0) marks.push([x.getTime() / 1000, days <= 10 ? `${D[x.getDay()]} ${x.getDate()}` : `${x.getDate()} ${M[x.getMonth()]}`]); });
+      marks.reverse();
+    }
+    const out = [];
+    let k = 0;
+    if (now != null && now >= w.t0 && now <= w.t1) out.push(`<span style="left:${(w.f(now) * 100).toFixed(2)}%;transform:${w.f(now) < 0.02 ? "none" : "translateX(-50%)"}">now</span>`);
+    for (const [t, label] of marks) {
+      const p = w.f(t) * 100;
+      if (now != null && Math.abs(p - w.f(now) * 100) < 9) continue;
+      const tr = p < 2 ? "none" : p > 98 ? "translateX(-100%)" : "translateX(-50%)";
+      out.push(`<span${k++ % 2 ? ' class="alt"' : ""} style="left:${p.toFixed(2)}%;transform:${tr}">${ChartKit.esc(label)}</span>`);
+    }
+    return out.join("");
+  }
+
+  // ---- the chart -------------------------------------------------------------------------------
+
+  /**
+   * config:
+   *   start, end      the whole range (seconds); min: the shortest window; unit: snap the window to whole units
+   *   summary(w)      the line above the chart
+   *   controls        extra html beside ‹ − + › (range presets, dates)
+   *   readout(t, w)   → { t, time, vals: [{k, v, was, swc, sw}], tail } for the moment t
+   *   defaultAt       "end" (latest, the default) or "start" (now, for a forecast); latest: the word after it
+   *   panels(w)       the plots, lanes and labels inside the stack (w.at is the moment read)
+   *   snaps(w)        the moments the tap columns read (default 48 even columns)
+   *   axis(w)         the time labels (default ChartKit.axis)
+   *   legend          [{id, label, swc, sw}] chips; extras: html after them; hint: the words at the end
+   *   cls             "dual" for a right-hand axis, "slim" to drop the right gutter on a phone
+   */
+  html(key, c) {
+    this.cfg[key] = { start: c.start, end: c.end, min: c.min, unit: c.unit };
+    const s = this.state(key);
+    const w = this.win(key);
+    const E = ChartKit.esc;
+    const atRaw = s.at != null && s.at >= w.t0 && s.at <= w.t1 ? s.at : null;
+    const fallback = c.defaultAt === "start" ? w.t0 : w.t1;
+    const rd = c.readout(atRaw ?? fallback, w) || { t: atRaw ?? fallback, time: "", vals: [] };
+    const edge = c.defaultAt === "start" ? w.atStart : w.atEnd;
+    w.at = rd.t;
+    const nav = `<div class="seg zoom" role="group" aria-label="Move and zoom the chart">
+      <button type="button" data-act="ck-nav" data-v="${E(key)}:back" aria-label="Earlier"${w.atStart ? " disabled" : ""}>‹</button><button type="button" data-act="ck-nav" data-v="${E(key)}:out" aria-label="Zoom out"${w.span >= w.full ? " disabled" : ""}>−</button><button type="button" data-act="ck-nav" data-v="${E(key)}:in" aria-label="Zoom in"${w.span <= Math.min(c.min || w.full, w.full) + 1 ? " disabled" : ""}>+</button><button type="button" data-act="ck-nav" data-v="${E(key)}:fwd" aria-label="Later"${w.atEnd ? " disabled" : ""}>›</button></div>`;
+    const read = `<div class="bc-read" aria-live="polite"><span class="bc-t">${E(rd.time)}${atRaw == null && edge && c.latest ? E(c.latest) : ""}</span>${
+      rd.vals.map((v) => `<span class="bc-v">${v.swc ? `<i class="${E(v.swc)}" style="${E(v.sw || "")}"></i>` : ""}${E(v.k)} <b>${E(v.v)}</b>${v.was != null ? `<span class="was">was ${E(v.was)}</span>` : ""}</span>`).join("")}${
+      rd.tail ? `<span class="bc-v small wrap">${E(rd.tail)}</span>` : ""}</div>`;
+    const snaps = c.snaps ? c.snaps(w) : Array.from({ length: 48 }, (_, k) => w.t0 + ((k + 0.5) * w.span) / 48);
+    const label = c.snapLabel || ((t) => new Date(t * 1000).toLocaleString());
+    const cross = rd.t >= w.t0 && rd.t <= w.t1 ? `<div class="cx" style="left:calc(var(--pl) + (100% - var(--pl) - var(--pr)) * ${w.f(rd.t).toFixed(4)})"></div>` : "";
+    const dragging = this.g && this.g.key === key && this.g.drag;
+    const changed = w.span < w.full || w.off > 0.5;
+    const chips = (c.legend || []).map((g) => {
+      const off = s.hidden.has(g.id);
+      return `<button type="button" class="lg${off ? " off" : ""}" aria-pressed="${!off}" data-act="ck-series" data-v="${E(key)}:${E(g.id)}"><i class="${E(g.swc)}" style="${E(off ? "" : g.sw || "")}"></i>${E(g.label)}</button>`;
+    }).join("");
+    const hint = changed ? `<button type="button" class="btn sm quiet" data-act="ck-reset" data-v="${E(key)}">${E(c.resetWord || "Show the whole range")}</button>`
+      : E(`${c.hint || "Tap the chart to read it"} · ‹ › to move, − + to zoom · or drag the chart`);
+    return `<div class="chart"><div class="ck${c.cls ? ` ${c.cls}` : ""}">
+      <div class="ck-top"><span class="small">${E(c.summary ? c.summary(w) : "")}</span><div class="ck-ctl">${nav}${c.controls || ""}</div></div>
+      ${read}
+      <div class="ck-stack${dragging ? " dragging" : ""}" data-ck="${E(key)}">
+        ${c.panels(w)}
+        ${cross}
+        <div class="csnap">${snaps.map((t) => `<button type="button" data-act="ck-pick" data-v="${E(key)}:${Math.round(t)}" aria-label="Read ${E(label(t))}"></button>`).join("")}</div>
+      </div>
+      <div class="ck-xax">${c.axis ? c.axis(w) : ChartKit.axis(w)}</div>${c.after || ""}
+    </div></div>
+    <div class="legend"><span class="small lg-hint">Show:</span>${chips}${c.extras || ""}<span class="charthint">${hint}</span></div>`;
+  }
+}
+// ===================================================== end of the Chart kit ======================
+
 class RoomThermostatPage extends HTMLElement {
   constructor() {
     super();
@@ -668,7 +1078,8 @@ class RoomThermostatPage extends HTMLElement {
     // custom element may not gain an attribute in its constructor. Assigning
     // one throws NotSupportedError and leaves a page that silently never renders.
     this._s = { route: parseRoute(location.hash), houseTab: "season", span: "7d", openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, sug: "pending", sugWhy: false, sugFrom: null, holdFor: {}, schedList: "weekdays" };
-    this._hidden = new Set();
+    // The Chart kit keeps what each chart shows (zoom, the moment read, hidden series) across redraws.
+    this._ck = new ChartKit({ render: () => this._render() });
     this._rooms = null;
     this._house = null;
     this._history = null;
@@ -689,7 +1100,12 @@ class RoomThermostatPage extends HTMLElement {
       if (sb) { if (e.detail === 0) this._stepBy(sb, Number(sb.dataset.sb)); return; }
       this._click(e);
     });
-    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); });
+    this._root.addEventListener("pointerdown", (e) => { if (e.target.closest(".sb")) this._holdStart(e); else this._ck.down(e); });
+    this._root.addEventListener("pointermove", (e) => this._ck.move(e));
+    this._root.addEventListener("pointerup", (e) => this._ck.up(e));
+    this._root.addEventListener("pointercancel", (e) => this._ck.up(e));
+    this._root.addEventListener("wheel", (e) => this._ck.wheel(e), { passive: false });
+    this._root.addEventListener("dblclick", (e) => this._ck.dbl(e));
     for (const ev of ["pointerup", "pointercancel", "pointerleave"]) this._root.addEventListener(ev, () => this._holdStop());
     this._root.addEventListener("input", (e) => this._input(e));
     this._root.addEventListener("change", (e) => this._input(e));
@@ -901,7 +1317,9 @@ class RoomThermostatPage extends HTMLElement {
     const same = was && was.view === route.view && was.id === route.id;
     this._s.route = route;
     if (route.view === "house") this._s.houseTab = route.tab;
-    Object.assign(this._s, { openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false });
+    Object.assign(this._s, { openDd: null, openInfo: null, pk: null, pkq: "", confirmDelete: false, hmPend: null });
+    // The schedule editor belongs to one room's Now; anywhere else it is closed.
+    if (!(route.view === "room" && route.tab === "now" && this._se?.id === route.id)) this._se = null;
     this._fieldErr = null;
     this._hmErr = null;
     this._linkErr = {};
@@ -1162,6 +1580,7 @@ class RoomThermostatPage extends HTMLElement {
     const act = el.dataset.act;
     const v = el.dataset.v;
     const d = this._draft;
+    if (act.startsWith("ck-")) { this._ck.click(act, v); return; }
     if (act.startsWith("hx-")) { this._hxClick(act, v); return; }
     if (act === "go") this._go(parseRoute(v));
     else if (act === "open-room") this._go({ view: "room", id: v, tab: "now" });
@@ -1174,7 +1593,7 @@ class RoomThermostatPage extends HTMLElement {
     else if (act === "dd-pick") { const i = v.lastIndexOf("|"); this._ddPick(v.slice(0, i), v.slice(i + 1)); }
     else if (act === "target") { const i = v.lastIndexOf(":"); this._nudge(v.slice(0, i), Number(v.slice(i + 1))); }
     else if (act === "room-history") {
-      this._hidden = new Set((this._rooms || []).filter((room) => room.id !== v).map((room) => room.id));
+      this._ck.state("house").hidden = new Set((this._rooms || []).filter((room) => room.id !== v).map((room) => room.id));
       this._go({ view: "house", tab: "history" });
     }
     else if (act === "revert") this._revert();
@@ -1227,12 +1646,18 @@ class RoomThermostatPage extends HTMLElement {
     else if (act === "hold") this._startHold(v);
     else if (act === "end-hold") this._endHold([v]);
     else if (act === "end-hold-all") this._endHold(this._heldRooms().map((x) => x.room.id));
-    else if (act === "sched-days" && d) this._schedDays(v);
-    else if (act === "period-add" && d) this._periodAdd();
-    else if (act === "period-drop" && d) {
-      const key = this._schedKey(d);
-      d.schedule[key] = (d.schedule[key] || []).filter((_p, i) => i !== Number(v));
-      this._clearErr("schedule");
+    else if (act === "hm-cancel") this._set({ hmPend: null });
+    else if (act === "hm-go") this._hmConfirm();
+    else if (act === "sched-edit") this._schedEdit(v);
+    else if (act === "sched-cancel") { this._se = null; this._render(); }
+    else if (act === "sched-save") this._schedSave();
+    else if (act === "sched-days" && this._sd()) this._schedDays(v);
+    else if (act === "period-add" && this._sd()) this._periodAdd();
+    else if (act === "period-drop" && this._sd()) {
+      const sd = this._sd();
+      const key = this._schedKey(sd);
+      sd.schedule[key] = (sd.schedule[key] || []).filter((_p, i) => i !== Number(v));
+      this._seClear();
       this._render();
     }
   }
@@ -1251,8 +1676,64 @@ class RoomThermostatPage extends HTMLElement {
     return t != null && Number.isFinite(t) ? Math.min(30, Math.max(5, Math.round(t * 2) / 2)) : 20;
   }
 
+  /** The schedule being edited in place on Room · Now (0.23): its own draft, saved on its own. */
+  _sd() {
+    return this._se?.draft || null;
+  }
+
+  _seClear() {
+    if (this._se) this._se.err = null;
+  }
+
+  _schedEdit(roomId) {
+    const room = this._room(roomId);
+    if (!room) return;
+    const z = zoned(new Date(), this._hass?.config?.time_zone);
+    const sched = clone(room.schedule || SCHED_EMPTY);
+    // The list today uses is the one opened.
+    this._s.schedList = sched.every_day === false && (z.day === 0 || z.day === 6) ? "weekend" : "weekdays";
+    this._se = { id: roomId, draft: { ...clone(room), schedule: sched }, err: null, busy: false };
+    this._s.openInfo = null;
+    this._render();
+  }
+
+  async _schedSave() {
+    const se = this._se;
+    if (!se || se.busy) return;
+    this._sortSchedule();
+    const s = se.draft.schedule;
+    // Checked as the server checks it, in time order, and refused at the period.
+    const sp = schedProblem(s);
+    if (sp) {
+      if (sp.list && s.every_day === false) this._s.schedList = sp.list;
+      se.err = sp;
+      this._render();
+      return;
+    }
+    const schedule = {
+      on: s.on === true, every_day: s.every_day !== false,
+      weekdays: sortPeriods(s.weekdays).map((p) => ({ from: p.from, temp: Number(p.temp) })),
+      weekend: sortPeriods(s.weekend).map((p) => ({ from: p.from, temp: Number(p.temp) })),
+    };
+    se.busy = true;
+    se.err = null;
+    this._render();
+    try {
+      const saved = await this._hass.callWS({ type: "room_thermostat/rooms/update", room_id: se.id, room: { schedule } });
+      const i = this._rooms.findIndex((x) => x.id === se.id);
+      if (i >= 0) this._rooms[i] = { ...this._rooms[i], ...(saved && typeof saved === "object" ? saved : {}), schedule: saved?.schedule || schedule, id: se.id };
+      if (this._se === se) this._se = null;
+      if (this._error === LOST) this._error = null;
+    } catch (err) {
+      se.busy = false;
+      if (errCode(err).startsWith("invalid:")) se.err = { msg: errText(err) };
+      else this._error = errText(err);
+    }
+    this._render();
+  }
+
   _schedDays(v) {
-    const s = this._draft.schedule;
+    const s = this._sd().schedule;
     if (v === "every") {
       s.every_day = true;
       this._s.schedList = "weekdays";
@@ -1262,39 +1743,39 @@ class RoomThermostatPage extends HTMLElement {
       s.every_day = false;
       this._s.schedList = v === "weekend" ? "weekend" : "weekdays";
     }
-    this._clearErr("schedule");
+    this._seClear();
     this._render();
   }
 
   _periodAdd() {
-    const s = this._draft.schedule;
-    const key = this._schedKey(this._draft);
+    const s = this._sd().schedule;
+    const key = this._schedKey(this._sd());
     const list = sortPeriods(s[key]);
     const times = list.map((p) => minsOf(p.from)).filter((m) => m !== null);
     const from = times.length ? clockText(Math.min(23 * 60 + 59, Math.max(...times) + 60)) : "06:30";
     s[key] = [...list, { from, temp: this._roomTarget() }];
-    this._clearErr("schedule");
+    this._seClear();
     this._render();
   }
 
   /** Turning the schedule on with nothing in it fills a day: 06:30 at the target, 22:30 a little lower. */
   _schedOn(on) {
-    const s = this._draft.schedule;
+    const s = this._sd().schedule;
     s.on = on;
     if (on) {
       const t = this._roomTarget();
-      const drop = this.heatOf(this._draft).floor ? 1 : 1.5;
+      const drop = this.heatOf(this._sd()).floor ? 1 : 1.5;
       const day = () => [{ from: "06:30", temp: t }, { from: "22:30", temp: Math.max(5, t - drop) }];
       if (!(s.weekdays || []).length) s.weekdays = day();
       if (!(s.weekend || []).length) s.weekend = day();
     }
-    this._clearErr("schedule");
+    this._seClear();
     this._render();
   }
 
   /** Put the draft's periods in time order; true if anything moved. */
   _sortSchedule() {
-    const s = this._draft?.schedule;
+    const s = this._sd()?.schedule;
     if (!s) return false;
     let moved = false;
     for (const key of ["weekdays", "weekend"]) {
@@ -1382,20 +1863,65 @@ class RoomThermostatPage extends HTMLElement {
 
   // ---- house mode: a command, sent at once, never drafted ----------------------------------------
 
+  /**
+   * Schedule applies at once. Away and Off ask first (0.23): the button is marked, Away shows its
+   * Until and Every room at to fill in, and a confirm row says what will happen.
+   */
   _pickHouseMode(mode) {
     const house = this._house || {};
-    if ((house.mode || "schedule") === mode) return;
-    const patch = { mode };
+    const cur = house.mode || "schedule";
+    this._hmErr = null;
+    if (mode === "schedule" || mode === cur) {
+      this._s.hmPend = null;
+      if (mode !== cur) this._houseUpdate({ mode });
+      else this._render();
+      return;
+    }
+    this._s.hmPend = mode;
     if (mode === "away") {
       const until = house.away_until ? new Date(house.away_until) : null;
-      patch.away_until = isoLocal(until && until.getTime() > Date.now() ? until : tomorrowAt18());
-      patch.away_temperature = Number(house.away_temperature ?? 17);
+      this._hmDraft = { until: until && until.getTime() > Date.now() ? until : tomorrowAt18(), temp: Number(house.away_temperature ?? 17) };
     }
-    this._houseUpdate(patch);
+    this._render();
+  }
+
+  async _hmConfirm() {
+    const pend = this._s.hmPend;
+    if (pend === "off") {
+      this._s.hmPend = null;
+      if (!(await this._houseUpdate({ mode: "off" }))) this._s.hmPend = "off";
+      this._render();
+      return;
+    }
+    if (pend !== "away") return;
+    const d = this._hmDraft;
+    if (!d.until || Number.isNaN(d.until.getTime()) || d.until.getTime() <= Date.now()) { this._hmErr = { field: "away_until", msg: "Pick a time in the future." }; this._render(); return; }
+    if (!Number.isFinite(d.temp) || d.temp < 5 || d.temp > 25) { this._hmErr = { field: "away_temperature", msg: "Every room at: 5–25 °C" }; this._render(); return; }
+    this._s.hmPend = null;
+    if (!(await this._houseUpdate({ mode: "away", away_until: isoLocal(d.until), away_temperature: d.temp }))) this._s.hmPend = "away";
+    this._render();
   }
 
   _hmInput(el, type) {
     const field = el.dataset.hm;
+    // Away still to be confirmed: the fields fill in the question, nothing is sent yet.
+    if (this._s.hmPend === "away" && (this._house?.mode || "schedule") !== "away" && this._hmDraft) {
+      if (field === "away_until") {
+        if (type !== "change") return;
+        const at = new Date(el.value);
+        if (!el.value || Number.isNaN(at.getTime())) return;
+        this._hmDraft.until = at;
+        this._hmErr = at.getTime() <= Date.now() ? { field, msg: "Pick a time in the future." } : null;
+      } else if (field === "away_temperature") {
+        const v = Number(el.value);
+        if (el.value.trim() === "" || !Number.isFinite(v)) return;
+        this._hmDraft.temp = Math.round(v * 10) / 10;
+        if (this._hmErr?.field === field) this._hmErr = null;
+        if (type !== "change") return;
+      }
+      this._render();
+      return;
+    }
     if (field === "away_until") {
       if (type !== "change") return;
       const at = new Date(el.value);
@@ -1433,9 +1959,13 @@ class RoomThermostatPage extends HTMLElement {
       const code = errCode(err);
       if (code.startsWith("invalid:")) this._hmErr = { field: code.slice(8), msg: errText(err) };
       else this._error = errText(err);
+      if ("away_temperature" in patch) this._awayT = null;
+      this._render();
+      return false;
     }
     if ("away_temperature" in patch) this._awayT = null;
     this._render();
+    return true;
   }
 
   async _link(which) {
@@ -1515,23 +2045,23 @@ class RoomThermostatPage extends HTMLElement {
     if (el.dataset.pkSearch !== undefined) { this._s.pkq = el.value; this._render(); return; }
     if (el.dataset.hm) { this._hmInput(el, e.type); return; }
     if (el.dataset.hx !== undefined) { this._hxInput(el, e); return; }
-    const d = this._draft;
-    if (!d) return;
-    if (el.dataset.schedOn !== undefined) { this._schedOn(el.checked); return; }
+    const sd = this._sd();
+    if (el.dataset.schedOn !== undefined) { if (sd) this._schedOn(el.checked); return; }
     if (el.dataset.period) {
       const [key, i, part] = el.dataset.period.split(":");
-      const p = d.schedule?.[key]?.[Number(i)];
+      const p = sd?.schedule?.[key]?.[Number(i)];
       if (!p) return;
       if (part === "from") p.from = el.value;
       else {
         const n = Number(el.value);
         p.temp = el.value.trim() === "" || !Number.isFinite(n) ? null : Math.round(n * 10) / 10;
       }
-      if (this._fieldErr?.field === "schedule") { this._fieldErr = null; this._render(); return; }
+      if (this._se?.err) { this._seClear(); this._render(); return; }
       if (e.type === "change") this._render();
-      else this._refreshSaveBar();
       return;
     }
+    const d = this._draft;
+    if (!d) return;
     if (el.dataset.inverted) {
       const id = el.dataset.inverted;
       const set = new Set(d.inverted_heaters || []);
@@ -1666,13 +2196,9 @@ class RoomThermostatPage extends HTMLElement {
 
   async _save() {
     const r = this._s.route;
-    // The schedule is checked as the server checks it, in time order, and refused at the period.
-    const sched = r.view === "room" && this._draft?.schedule;
-    if (sched) this._sortSchedule();
-    const sp = sched ? schedProblem(sched) : null;
-    const bad = this._checkLimits() || (sp && { field: "schedule", ...sp });
+    // The schedule is edited and saved on Room · Now (0.23), never through this save.
+    const bad = this._checkLimits();
     if (bad) {
-      if (sp && bad.field === "schedule" && sp.list && sched.every_day === false) this._s.schedList = sp.list;
       this._fieldErr = bad;
       this._render();
       requestAnimationFrame(() => this._gotoErr());
@@ -1747,12 +2273,8 @@ class RoomThermostatPage extends HTMLElement {
     draft.windows = (draft.windows || []).filter(Boolean);
     // A room with a sensor of its own follows nobody; "" from the list is none.
     if (!draft.follow || draft.temperature_sensor) draft.follow = null;
-    const s = draft.schedule || clone(SCHED_EMPTY);
-    draft.schedule = {
-      on: s.on === true, every_day: s.every_day !== false,
-      weekdays: sortPeriods(s.weekdays).map((p) => ({ from: p.from, temp: Number(p.temp) })),
-      weekend: sortPeriods(s.weekend).map((p) => ({ from: p.from, temp: Number(p.temp) })),
-    };
+    // The schedule has its own save on Room · Now; a Settings save never sends an old copy over it.
+    delete draft.schedule;
     delete draft.id;
     return draft;
   }
@@ -1858,7 +2380,7 @@ class RoomThermostatPage extends HTMLElement {
       ? `<main>${this._error ? "" : `<div class="empty">Reading the rooms…</div>`}</main>`
       : r.view === "house" ? (r.tab === "history" ? this.historyTab() : r.tab === "weather" ? this.weatherTab() : this.seasonTab())
         : r.view === "room" ? (r.tab === "settings" ? this.roomSettings() : r.tab === "history" ? this.roomHistory() : this.roomNow()) : this.roomsTab();
-    const html = `<style>${STYLES}</style><div class="bp${this.classList.contains("light") ? " light" : ""}">${this._appbar()}${this._tabs()}${
+    const html = `<style>${STYLES}${CK_STYLES}</style><div class="bp${this.classList.contains("light") ? " light" : ""}">${this._appbar()}${this._tabs()}${
       this._error ? `<div class="notice error" role="alert">${esc(this._error)}</div>` : ""}${body}</div>`;
     if (html === this._html) return;
     this._html = html;
@@ -2078,27 +2600,44 @@ class RoomThermostatPage extends HTMLElement {
     return `<main>${sections.join("")}</main>`;
   }
 
+  /** Frost protection as one figure when every room has the same, otherwise the range. */
+  _frostText() {
+    const v = [...new Set((this._rooms || []).map((r) => Number(r.frost_temperature ?? 5)))].sort((a, b) => a - b);
+    if (!v.length) return "5 °C";
+    return v.length === 1 ? `${plainT(v[0])} °C` : `${plainT(v[0])}–${plainT(v[v.length - 1])} °C, set per room`;
+  }
+
   _houseModeSection(house, hmode, heldCount = 0) {
-    const T = Number(this._awayT ?? house.away_temperature ?? 17);
-    const until = house.away_until ? new Date(house.away_until) : null;
+    const pend = this._s.hmPend && this._s.hmPend !== hmode ? this._s.hmPend : null;
+    const dr = pend === "away" ? this._hmDraft : null;
+    const T = Number(dr ? dr.temp : this._awayT ?? house.away_temperature ?? 17);
+    const until = dr ? dr.until : house.away_until ? new Date(house.away_until) : null;
+    const frost = this._frostText();
     // The canvas's words once a room has a schedule; 0.20's while none does.
     const anySchedule = (this._rooms || []).some((room) => this._schedOf(room, this.liveOf(room)).on);
-    const sub = hmode === "away" ? `Away until ${until ? `${dayLabel(until)} · ${hhmm(until)}` : "you change it"} · every room at ${plainT(T)} °C`
-      : hmode === "off" ? "Heating is off in every room. Frost protection still applies."
+    const sub = hmode === "away" ? `Away until ${until && !dr ? `${dayLabel(until)} · ${hhmm(until)}` : house.away_until ? `${dayLabel(new Date(house.away_until))} · ${hhmm(new Date(house.away_until))}` : "you change it"} · every room at ${plainT(Number(this._awayT ?? house.away_temperature ?? 17))} °C`
+      : hmode === "off" ? `Heating is off in every room. Frost protection (${frost}) still applies.`
         : anySchedule ? "Each room follows its own schedule." : "Each room keeps its own target.";
     const err = (f) => (this._hmErr?.field === f ? this._hmErr.msg : "");
     const seg = `<div class="seg" role="group" aria-label="House mode">${[["schedule", "Schedule"], ["away", "Away"], ["off", "Off"]].map(([k, label]) =>
-      `<button type="button" class="${hmode === k ? "on" : ""}" aria-pressed="${hmode === k}" data-act="hm" data-v="${k}">${label}</button>`).join("")}</div>`;
+      `<button type="button" class="${hmode === k ? "on" : pend === k ? "pend" : ""}" aria-pressed="${hmode === k}" data-act="hm" data-v="${k}">${label}</button>`).join("")}</div>`;
     const tInput = `<input class="inp num n" type="number" inputmode="decimal" step="0.5" min="5" max="25" data-hm="away_temperature" value="${T.toFixed(1)}" aria-label="Away temperature">`;
-    const away = hmode === "away" ? `<div class="row tall"><div class="hmf">
+    const away = hmode === "away" || pend === "away" ? `<div class="row tall"><div class="hmf">
         <div class="inpu"><span class="small">Until</span><input class="inp${err("away_until") ? " err" : ""}" type="datetime-local" data-hm="away_until" value="${until ? inputLocal(until) : ""}" aria-label="Away until">${ferrHtml(err("away_until"))}</div>
         <div class="inpu"><span class="small">Every room at</span>${stepperHtml(tInput, { min: 5, max: 25, value: T, err: err("away_temperature") })}<span class="small">°C</span>${ferrHtml(err("away_temperature"))}</div>
-        <span class="small">Frost protection still applies. ${anySchedule ? "The schedule resumes on its own at the end." : "Each room goes back to its own target at the end."}</span>
+        <span class="small">Frost protection (${esc(frost)}) still applies. ${anySchedule ? "The schedule resumes on its own at the end." : "Each room goes back to its own target at the end."}</span>
       </div></div>` : "";
+    const n = (this._rooms || []).length;
+    const confirm = pend === "away"
+      ? `<div class="row tall confirm" role="alertdialog"><div class="grow"><div>Set every room to ${esc(number(T))} °C until ${until && !Number.isNaN(until.getTime()) ? esc(`${dayLabel(until)} · ${hhmm(until)}`) : "…"}?</div></div>
+          <button type="button" class="btn sm quiet" data-act="hm-cancel">Cancel</button><button type="button" class="btn sm primary" data-act="hm-go">Go away</button></div>`
+      : pend === "off"
+        ? `<div class="row tall confirm" role="alertdialog"><div class="grow"><div>Turn heating off in all ${n} ${n === 1 ? "room" : "rooms"}?</div><div class="sub">Frost protection (${esc(frost)}) still applies.</div></div>
+          <button type="button" class="btn sm quiet" data-act="hm-cancel">Cancel</button><button type="button" class="btn sm primary" data-act="hm-go">Turn off</button></div>` : "";
     const modeErr = err("mode") ? `<div class="row">${ferrHtml(err("mode"))}</div>` : "";
-    const held = heldCount ? `<div class="row"><div class="grow small">${heldCount === 1 ? "1 room changed by hand" : `${heldCount} rooms changed by hand`}</div><button type="button" class="btn sm" data-act="end-hold-all">Back to schedule</button></div>` : "";
-    return `<section><div class="sl">House mode</div><div class="band hm">
-      <div class="row tall"><div class="grow"><div>All rooms</div><div class="sub">${esc(sub)}</div></div>${seg}</div>${modeErr}${away}${held}</div></section>`;
+    const held = heldCount && !pend ? `<div class="row"><div class="grow small">${heldCount === 1 ? "1 room changed by hand" : `${heldCount} rooms changed by hand`}</div><button type="button" class="btn sm" data-act="end-hold-all">Back to schedule</button></div>` : "";
+    return `<section><div class="sl">Whole house</div><div class="band hm">
+      <div class="row tall"><div class="grow"><div>Whole house</div><div class="sub">${esc(sub)}</div></div>${seg}</div>${modeErr}${away}${confirm}${held}</div></section>`;
   }
 
   _boilerList(callingNames) {
@@ -2185,7 +2724,7 @@ class RoomThermostatPage extends HTMLElement {
 
     sections.push(`<div class="split">
       <section><div class="sl">Heat sources</div><div class="band">${this._sourceRows(room, live, heat)}</div></section>
-      ${this._todaySchedule(sc)}
+      ${this._todaySchedule(sc, room)}
     </div>`);
 
     sections.push(`<div class="split">${this._ufhRoom(room, heat)}${this._boilerRoom(room, live)}</div>`);
@@ -2196,10 +2735,12 @@ class RoomThermostatPage extends HTMLElement {
     return `<main>${sections.join("")}</main>`;
   }
 
-  /** Today's list on the day bar, the next change, and which list today is. */
-  _todaySchedule(sc) {
+  /** Today's list on the day bar, the next change, which list today is, and Edit — the editor opens in place (0.23). */
+  _todaySchedule(sc, room) {
     const head = `<div class="sl">Today's schedule</div>`;
-    if (!sc.on) return `<section>${head}<div class="band"><div class="row tall"><div class="grow"><div>No schedule</div><div class="sub">The room keeps its target until you change it.</div></div></div></div></section>`;
+    if (this._se && this._se.id === room.id) return `<section>${head}${this._scheduleEditor()}</section>`;
+    const edit = `<button type="button" class="btn sm" data-act="sched-edit" data-v="${esc(room.id)}">Edit</button>`;
+    if (!sc.on) return `<section>${head}<div class="band"><div class="row tall"><div class="grow"><div>No schedule</div><div class="sub">The room keeps its target until you change it.</div></div>${edit}</div></div></section>`;
     const rec = sc.rec;
     const z = zoned(new Date(), this._hass?.config?.time_zone);
     const keyOf = (day) => (rec.every_day !== false || (day >= 1 && day <= 5) ? "weekdays" : "weekend");
@@ -2209,7 +2750,7 @@ class RoomThermostatPage extends HTMLElement {
     return `<section>${head}<div class="band">
       <div style="padding:16px 20px 10px">${schedBarHtml(rec[keyOf(z.day)], carry)}</div>
       <div class="row"><div class="grow small">Next change</div><div class="val">${sc.next ? `Next: ${esc(this._nextText(sc.next))}` : "—"}</div></div>
-      <div class="row"><div class="grow small">Schedule</div><div class="val">${which}</div></div>
+      <div class="row"><div class="grow small">Schedule</div><div class="val">${which}</div>${edit}</div>
     </div></section>`;
   }
 
@@ -2418,7 +2959,6 @@ class RoomThermostatPage extends HTMLElement {
       <div class="field"><span class="fl">Minimum run</span>${this._num("cool_min_on", d.cool_min_on, { scale: 60, step: 5, min: 0, max: 60, unit: "min", aria: "Cool minimum run" })}</div>
       <div class="field"><span class="fl">Minimum rest</span>${this._num("cool_min_off", d.cool_min_off, { scale: 60, step: 5, min: 0, max: 60, unit: "min", aria: "Cool minimum rest" })}</div>
     </div><div class="row tall${hasAc ? "" : " dim"}"><div class="grow"><div>Correct the unit's setpoint for its sensor error</div><div class="sub">Only for a unit whose sensor is steadily off by a fixed amount.</div></div>${this._check("offset_correction", d.offset_correction === true, "On", { disabled: !hasAc })}</div></div></section>`;
-    sections.push(this._scheduleSection(d));
     sections.push(`<div class="split">${heating}${cooling}</div>`);
 
     if (!isNew) {
@@ -2530,12 +3070,15 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   /** The canvas's Schedule section: which days, on or off, the day bar, the periods. */
-  _scheduleSection(d) {
+  /** The schedule editor, in place on Room · Now, with its own Cancel and Save. */
+  _scheduleEditor() {
+    const se = this._se;
+    const d = se.draft;
     const s = d.schedule;
     const every = s.every_day !== false;
     const key = this._schedKey(d);
     const list = s[key] || [];
-    const fe = this._fieldErr?.field === "schedule" ? this._fieldErr : null;
+    const fe = se.err;
     const seg = `<div class="seg" role="group" aria-label="Days">${[["weekdays", "Mon–Fri"], ["weekend", "Sat–Sun"], ["every", "Every day"]].map(([k, label]) => {
       const on = every ? k === "every" : k === key;
       return `<button type="button" class="${on ? "on" : ""}" aria-pressed="${on}" data-act="sched-days" data-v="${k}">${label}</button>`;
@@ -2552,13 +3095,14 @@ class RoomThermostatPage extends HTMLElement {
       return `<div class="period">${from}<span class="inpu">${stepperHtml(t, { min: 5, max: 30, value: p.temp, err: bad === "temp" ? "1" : "" })}<span class="small">°C</span></span><span></span><button type="button" class="btn sm quiet" data-act="period-drop" data-v="${i}" aria-label="Remove period">×</button></div>`;
     }).join("");
     const err = fe ? `<div class="row" data-field="schedule" tabindex="-1">${ferrHtml(fe.msg)}</div>` : "";
-    return `<section><div class="sl">Schedule</div><div class="band">
-      <div class="row">${seg}<span class="spacer"></span><label class="check"><input type="checkbox" data-sched-on${s.on ? " checked" : ""}>Schedule on</label></div>
+    return `<div class="band">
+      <div class="row sedit-days">${seg}<span class="spacer"></span><label class="check"><input type="checkbox" data-sched-on${s.on ? " checked" : ""}>Schedule on</label></div>
       ${bar}${setback}
       <div class="period lbl"><span>From</span><span>Target</span><span></span><span></span></div>
       ${rows || `<div class="row"><div class="grow small">No periods yet.</div></div>`}${err}
       <div class="row"><button type="button" class="btn sm" data-act="period-add">Add period</button></div>
-    </div></section>`;
+      <div class="row sedit-foot"><button type="button" class="btn sm quiet" data-act="sched-cancel">Cancel</button><button type="button" class="btn sm primary" data-act="sched-save"${se.busy ? " disabled" : ""}>Save</button></div>
+    </div>`;
   }
 
   // ---- House · Season -----------------------------------------------------------------------------
@@ -2680,15 +3224,17 @@ class RoomThermostatPage extends HTMLElement {
     this._render();
   }
 
-  // ---- History and weather (0.22): House · History, Room · History, House · Weather ---------------
+  // ---- History, weather and forecast (0.23): every chart is the Chart kit's -----------------------
 
   /** What the history screens are showing, kept apart from the rest of the page's state. */
   _hv() {
     if (!this._hx) {
       const to = new Date();
       const from = new Date(to.getTime() - 6 * 86400000);
-      const day = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-      this._hx = { span: "7d", compare: true, cmp: "previous", from: day(from), to: day(to), rspan: "24h", wspan: "30d", wxHidden: {}, wxCross: null };
+      const wfrom = new Date(to.getTime() - 26 * 86400000);
+      this._hx = { span: "7d", compare: true, cmp: "previous", from: isoDay(from), to: isoDay(to),
+        rspan: "24h", rcompare: false, rcmp: "previous", rfrom: isoDay(from), rto: isoDay(to),
+        wspan: "30d", wfrom: isoDay(wfrom), wto: isoDay(to) };
     }
     return this._hx;
   }
@@ -2697,10 +3243,9 @@ class RoomThermostatPage extends HTMLElement {
    * The end is the last day's midnight even when that is still to come — the server stops at now.
    * Stopping at Date.now() here made the question different at every render, so its answer,
    * filed under the question it was asked with, was never the one the screen looked for. */
-  _customRange() {
-    const v = this._hv();
-    const a = new Date(`${v.from}T00:00`);
-    const b = new Date(`${v.to}T00:00`);
+  _customRange(from, to) {
+    const a = new Date(`${from}T00:00`);
+    const b = new Date(`${to}T00:00`);
     if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
     b.setDate(b.getDate() + 1);
     return b > a ? { start: a.getTime() / 1000, end: b.getTime() / 1000 } : null;
@@ -2711,11 +3256,36 @@ class RoomThermostatPage extends HTMLElement {
     const v = this._hv();
     const msg = { type: "room_thermostat/house_history", span: v.span };
     if (v.span === "custom") {
-      const range = this._customRange();
+      const range = this._customRange(v.from, v.to);
       if (!range) return null;
       Object.assign(msg, range);
     }
     if (v.compare) msg.compare = v.cmp;
+    return msg;
+  }
+
+  /** The question Room · History asks. */
+  _rhMsg(roomId) {
+    const v = this._hv();
+    const msg = { type: "room_thermostat/room_history", room_id: roomId, span: v.rspan };
+    if (v.rspan === "custom") {
+      const range = this._customRange(v.rfrom, v.rto);
+      if (!range) return null;
+      Object.assign(msg, range);
+    }
+    if (v.rcompare) msg.compare = v.rcmp;
+    return msg;
+  }
+
+  /** The question House · Weather asks. */
+  _wxMsg() {
+    const v = this._hv();
+    const msg = { type: "room_thermostat/weather", span: v.wspan };
+    if (v.wspan === "custom") {
+      const range = this._customRange(v.wfrom, v.wto);
+      if (!range) return null;
+      Object.assign(msg, range);
+    }
     return msg;
   }
 
@@ -2758,85 +3328,74 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   _loadRoomHistory(roomId) {
-    const span = this._hv().rspan;
-    this._ask("room", `${roomId}|${span}`, { type: "room_thermostat/room_history", room_id: roomId, span });
+    const msg = this._rhMsg(roomId);
+    if (!msg) { this._render(); return; }
+    this._ask("room", JSON.stringify(msg), msg);
   }
 
   _loadWeather() {
-    const span = this._hv().wspan;
-    this._ask("weather", span, { type: "room_thermostat/weather", span });
+    const msg = this._wxMsg();
+    if (msg) this._ask("weather", JSON.stringify(msg), msg);
+    this._loadForecast();
+  }
+
+  async _loadForecast() {
+    if (this._fcLoading) return;
+    this._fcLoading = true;
+    try {
+      this._fcAns = { data: await this._hass.callWS({ type: "room_thermostat/forecast" }) };
+    } catch (err) {
+      if (!this._fcAns?.data) this._fcAns = { error: errText(err) };
+    }
+    this._fcLoading = false;
+    this._render();
+  }
+
+  /** Forecast settings are commands, sent at once: the switch and each part's Suggest only / Act on its own. */
+  async _fcSet(patch) {
+    if (this._fcPend) return;
+    this._fcPend = patch;
+    this._fcErr = null;
+    this._render();
+    try {
+      const data = await this._hass.callWS({ type: "room_thermostat/forecast/settings", ...patch });
+      if (data && typeof data === "object") this._fcAns = { data };
+      if (this._error === LOST) this._error = null;
+    } catch (err) {
+      const code = errCode(err);
+      if (code.startsWith("invalid:")) this._fcErr = { field: code.slice(8), msg: errText(err) };
+      else this._error = errText(err);
+    }
+    this._fcPend = null;
+    this._render();
   }
 
   _hxClick(act, v) {
     const s = this._hv();
-    if (act === "hx-span") { s.span = v; this._loadHouseHistory(); }
-    else if (act === "hx-room") { this._hidden.has(v) ? this._hidden.delete(v) : this._hidden.add(v); }
-    else if (act === "hx-rspan") { s.rspan = v; this._loadRoomHistory(this._s.route.id); }
-    else if (act === "hx-wspan") { s.wspan = v; s.wxCross = null; this._s.openInfo = null; this._loadWeather(); }
-    else if (act === "hx-wxs") { s.wxHidden = { ...s.wxHidden, [v]: !s.wxHidden[v] }; }
-    else if (act === "hx-day") { s.wxCross = Number(v); this._s.openInfo = null; }
+    if (act === "hx-span") { s.span = v; this._ck.reset("house"); this._loadHouseHistory(); }
+    else if (act === "hx-rspan") { s.rspan = v; this._ck.reset("room"); this._loadRoomHistory(this._s.route.id); }
+    else if (act === "hx-wspan") { s.wspan = v; this._ck.reset("wx"); this._s.openInfo = null; this._loadWeather(); }
+    else if (act === "hx-fc") { this._fcSet({ enabled: v === "on" }); return; }
+    else if (act === "hx-fcpart") { const [part, mode] = v.split(":"); this._fcSet({ [part]: mode }); return; }
     this._render();
   }
 
   _hxDd(key, value) {
     if (key === "hx-cmp") { this._hv().cmp = value; this._loadHouseHistory(); }
+    if (key === "hx-rcmp") { this._hv().rcmp = value; this._loadRoomHistory(this._s.route.id); }
     this._render();
   }
 
   _hxInput(el, e) {
     const s = this._hv();
-    if (el.dataset.hx === "compare") { s.compare = el.checked; this._loadHouseHistory(); this._render(); return; }
+    const f = el.dataset.hx;
+    if (f === "compare") { s.compare = el.checked; this._loadHouseHistory(); this._render(); return; }
+    if (f === "rcompare") { s.rcompare = el.checked; this._loadRoomHistory(this._s.route.id); this._render(); return; }
     if (e.type !== "change") return;
-    if (el.dataset.hx === "from" || el.dataset.hx === "to") { s[el.dataset.hx] = el.value; this._loadHouseHistory(); this._render(); }
-  }
-
-  /** Where a moment sits across a window, 0–1. */
-  static _at(t, start, end) {
-    return Math.max(0, Math.min(1, (t - start) / Math.max(1, end - start)));
-  }
-
-  /** A series as path data, broken where nothing was recorded. */
-  static _path(points, y, width = 1000) {
-    const n = points.length;
-    const parts = [];
-    let open = false;
-    points.forEach((value, i) => {
-      if (value === null || value === undefined) { open = false; return; }
-      parts.push(`${open ? "L" : "M"}${((i / Math.max(1, n - 1)) * width).toFixed(1)} ${y(value).toFixed(1)}`);
-      open = true;
-    });
-    return parts.join(" ");
-  }
-
-  /** Time labels at real clock boundaries: 3-hourly over a day, daily over a week, weekly beyond. */
-  _timeAxis(start, end) {
-    const span = end - start;
-    const out = [];
-    const place = (t, label) => {
-      const f = RoomThermostatPage._at(t, start, end);
-      // A label hard against either end would sit on its neighbour; it is left out.
-      if (f < 0.04 || f > 0.96) return;
-      const edge = "";
-      out.push(`<span style="left:${(f * 100).toFixed(2)}%${edge}">${esc(label)}</span>`);
-    };
-    const d = new Date(start * 1000);
-    if (span <= 2 * 86400) {
-      const step = span <= 86400 ? 3 : 6;
-      d.setMinutes(0, 0, 0);
-      d.setHours(Math.ceil(d.getHours() / step) * step);
-      for (; d.getTime() / 1000 <= end; d.setHours(d.getHours() + step)) place(d.getTime() / 1000, hhmm(d));
-    } else if (span <= 10 * 86400) {
-      d.setHours(12, 0, 0, 0);
-      for (; d.getTime() / 1000 <= end; d.setDate(d.getDate() + 1)) {
-        if (d.getTime() / 1000 >= start) place(d.getTime() / 1000, `${DAYS[d.getDay()]} ${d.getDate()}`);
-      }
-    } else {
-      const every = span <= 45 * 86400 ? 7 : 14;
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() + 1);
-      for (; d.getTime() / 1000 <= end; d.setDate(d.getDate() + every)) place(d.getTime() / 1000, `${d.getDate()} ${MONTHS[d.getMonth()]}`);
-    }
-    return `<div class="xax abs">${out.join("")}</div>`;
+    if (f === "from" || f === "to") { s[f] = el.value; this._ck.reset("house"); this._loadHouseHistory(); }
+    else if (f === "rfrom" || f === "rto") { s[f] = el.value; this._ck.reset("room"); this._loadRoomHistory(this._s.route.id); }
+    else if (f === "wfrom" || f === "wto") { s[f] = el.value; this._ck.reset("wx"); this._loadWeather(); }
+    this._render();
   }
 
   /** "16 Nov", "10–16 Nov", "28 Oct – 3 Nov" */
@@ -2848,53 +3407,51 @@ class RoomThermostatPage extends HTMLElement {
     return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}${a.getFullYear() !== b.getFullYear() ? ` ${b.getFullYear()}` : ""}`;
   }
 
-  /** Temperature ticks for a chart of `height`: even degrees, at least the canvas's 16–26. */
-  static _tempScale(values, height, floor = 16, ceil = 26) {
-    const seen = values.filter((x) => typeof x === "number");
-    let lo = Math.min(floor, ...seen.map((x) => Math.floor(x / 2) * 2));
-    let hi = Math.max(ceil, ...seen.map((x) => Math.ceil(x / 2) * 2));
-    if (hi - lo > 20) { lo = Math.floor(lo / 4) * 4; hi = Math.ceil(hi / 4) * 4; }
+  /** A °C axis for the values in view: even degrees, 4° steps once the range is wide (rooms and outside together). */
+  static _degScale(values, height) {
+    const seen = values.filter((x) => typeof x === "number" && Number.isFinite(x));
+    let lo = seen.length ? Math.floor(Math.min(...seen) / 2) * 2 : 16;
+    let hi = seen.length ? Math.ceil(Math.max(...seen) / 2) * 2 : 24;
+    if (hi - lo < 6) { const mid = (hi + lo) / 2; lo = Math.floor((mid - 3) / 2) * 2; hi = lo + 6; }
     const step = hi - lo > 12 ? 4 : 2;
-    const y = (v) => height - ((v - lo) / (hi - lo)) * height;
-    const ticks = [];
-    for (let v = hi; v >= lo; v -= step) ticks.push({ v, y: y(v), top: `${((y(v) / height) * 100).toFixed(2)}%` });
-    return { y, ticks };
+    if (step === 4) { lo = Math.floor(lo / 4) * 4; hi = Math.ceil(hi / 4) * 4; }
+    return ChartKit.scale(lo, hi, height, step);
   }
 
-  /** The outside strip's scale: at least −6 to 14, ticks at 12 and 0 as the canvas has them. */
-  static _outScale(values, height) {
-    const seen = values.filter((x) => typeof x === "number");
-    const lo = Math.min(-6, ...seen.map((x) => Math.floor(x / 6) * 6));
-    const hi = Math.max(14, ...seen.map((x) => Math.ceil(x / 6) * 6 + 2));
-    const y = (v) => height - ((v - lo) / (hi - lo)) * height;
-    const top = Math.floor((hi - 2) / 12) * 12 || 12;
-    const ticks = [...new Set([top, 0, lo < -12 ? Math.ceil(lo / 12) * 12 : null])].filter((v) => v !== null && v > lo && v < hi)
-      .map((v) => ({ v, top: `${((y(v) / height) * 100).toFixed(2)}%` }));
-    return { y, ticks };
+  static _deg(v) {
+    return `${v < 0 ? "−" : ""}${Math.abs(v)}°`;
   }
 
-  _ylabs(ticks, unit = "°", right = false) {
-    return ticks.map((t) => `<div class="ylab${right ? " r" : ""}" style="top:${t.top}">${t.v < 0 ? "−" : ""}${Math.abs(t.v)}${unit}</div>`).join("");
+  /** "Thu 12 Nov · 22:00": a moment, as the readout row says it. */
+  static _when(t) {
+    const d = new Date(t * 1000);
+    return `${dayLabel(d)} · ${hhmm(d)}`;
+  }
+
+  _cdates(prefix, from, to) {
+    return `<div class="cdates"><span class="small">From</span><input class="inp" type="date" data-hx="${prefix}from" value="${esc(from)}" aria-label="From date"><span class="small">to</span><input class="inp" type="date" data-hx="${prefix}to" value="${esc(to)}" aria-label="To date"></div>`;
+  }
+
+  _rangeSeg(act, current, list) {
+    return `<div class="seg" role="group" aria-label="Range">${list.map(([k, label]) =>
+      `<button type="button" class="${current === k ? "on" : ""}" aria-pressed="${current === k}" data-act="${act}" data-v="${k}">${label}</button>`).join("")}</div>`;
   }
 
   // ---- House · History ----------------------------------------------------------------------------
 
   _historyToolbar() {
     const v = this._hv();
-    const ranges = `<div class="seg" role="group" aria-label="Range">${[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]].map(([k, label]) =>
-      `<button class="${v.span === k ? "on" : ""}" aria-pressed="${v.span === k}" data-act="hx-span" data-v="${k}">${label}</button>`).join("")}</div>`;
-    const custom = v.span === "custom"
-      ? `<span class="inpu hx-dates"><input class="inp" type="date" data-hx="from" value="${esc(v.from)}" aria-label="First day"><span class="small">to</span><input class="inp" type="date" data-hx="to" value="${esc(v.to)}" aria-label="Last day"></span>` : "";
+    const ranges = this._rangeSeg("hx-span", v.span, [["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]);
+    const custom = v.span === "custom" ? this._cdates("", v.from, v.to) : "";
     const check = `<label class="check"><input type="checkbox" data-hx="compare"${v.compare ? " checked" : ""}>Compare with</label>`;
-    const dd = this._dd("hx-cmp", this._compareOptions(), v.cmp, { aria: "Comparison period", right: true, disabled: !v.compare });
+    const msg = this._hhMsg();
+    const dd = this._dd("hx-cmp", this._compareOptions(v.span, msg ? this._answer("house", JSON.stringify(msg))?.data : null), v.cmp, { aria: "Comparison period", right: true, disabled: !v.compare });
     return this._houseToolbar(`${ranges}${custom}${check}${dd}`);
   }
 
-  _compareOptions() {
-    const v = this._hv();
-    const word = { "24h": ["Previous 24 h", "Same day last year"], "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"], custom: ["The days before", "Same days last year"] }[v.span];
-    const msg = this._hhMsg();
-    const data = msg ? this._answer("house", JSON.stringify(msg))?.data : null;
+  /** The comparison periods, named with their days once the answer says which days these are. */
+  _compareOptions(span, data) {
+    const word = { "24h": ["Previous 24 h", "Same day last year"], "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"], custom: ["The days before", "Same days last year"] }[span] || ["The days before", "Same days last year"];
     if (!data) return [["previous", word[0]], ["last_year", word[1]]];
     const len = data.end - data.start;
     return [["previous", `${word[0]} · ${RoomThermostatPage._period(data.start - len, data.start)}`],
@@ -2909,31 +3466,73 @@ class RoomThermostatPage extends HTMLElement {
     if (!hh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
     if (hh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(hh.error)}</div></div></main>`;
     const data = hh.data;
+    const v = this._hv();
     const period = RoomThermostatPage._period(data.start, data.end);
-    const colourOf = (i) => HX_COLOURS[i % HX_COLOURS.length];
-    const rooms = data.rooms.map((room, i) => ({ ...room, colour: colourOf(i), off: this._hidden.has(room.id) }));
-    const shown = rooms.filter((room) => !room.off);
-    const temp = RoomThermostatPage._tempScale(shown.flatMap((room) => room.points), 200);
-    const out = RoomThermostatPage._outScale(data.outdoor, 60);
-    const anyReading = rooms.some((room) => room.points.some((p) => p !== null));
-    const chart = `<section><div class="sl">All rooms · ${esc(period)}<span class="est">click a room to hide it</span></div>
-      <div class="band"><div class="chart">
-        <div class="plot" style="height:240px">${this._ylabs(temp.ticks)}
-          <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
-            ${temp.ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-            ${shown.map((room) => `<path d="${RoomThermostatPage._path(room.points, temp.y)}" fill="none" stroke="${room.colour}" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>`).join("")}
-          </svg>${anyReading ? "" : `<div class="plot-empty small">Nothing recorded over this range yet.</div>`}</div>
-        <div class="sl" style="margin:14px 0 6px 34px">Outside</div>
-        <div class="plot" style="height:60px">${this._ylabs(out.ticks)}
-          <svg viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
-            <line x1="0" x2="1000" y1="${out.y(0).toFixed(1)}" y2="${out.y(0).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
-            <path d="${RoomThermostatPage._path(data.outdoor, out.y)}" fill="none" stroke="var(--muted)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
-          </svg>${data.outdoor.some((p) => p !== null) ? "" : `<div class="plot-empty small">${this._house?.outdoor_sensor ? "Nothing recorded outside over this range." : "No outdoor sensor: choose one on Season."}</div>`}</div>
-        ${this._timeAxis(data.start, data.end)}
-      </div>
-      <div class="legend">${rooms.map((room) =>
-        `<button type="button" class="chip${room.off ? " off" : ""}" style="${room.off ? "color:var(--muted);opacity:.7" : ""}" data-act="hx-room" data-v="${esc(room.id)}" aria-pressed="${!room.off}"><i style="background:${room.off ? "var(--disabled)" : room.colour}"></i>${esc(room.name)}</button>`).join("")}</div></div></section>`;
+    const cmp = v.compare && data.compare ? data.compare : null;
+    const rooms = data.rooms.map((room, i) => ({ ...room, colour: HX_COLOURS[i % HX_COLOURS.length], pts: ChartKit.buckets(room.points, data.start, data.end) }));
+    const label = cmp ? (this._compareOptions(v.span, data).find(([key]) => key === v.cmp)?.[1] || "") : "";
+    const chart = `<section><div class="sl">All rooms · ${esc(period)}${cmp ? `<span class="est">faint lines: ${esc(label)}</span>` : ""}</div>
+      <div class="band">${this._houseChart(data, rooms, cmp)}</div></section>`;
     return `<main>${toolbar}${chart}${this._perRoom(data, rooms, period)}</main>`;
+  }
+
+  _houseChart(data, rooms, cmp) {
+    const shift = cmp ? data.start - cmp.start : 0;
+    const csrc = cmp ? (cmp.series || cmp.points || {}) : {};
+    // The comparison drawn under this period: its moment t lies `shift` earlier.
+    const back = (vals) => (cmp && Array.isArray(vals) ? ChartKit.buckets(vals, cmp.start, cmp.end).map(([t, x]) => [t + shift, x]) : null);
+    const cmpOf = Object.fromEntries(rooms.map((r) => [r.id, back(Array.isArray(csrc) ? csrc.find((x) => x.id === r.id)?.points : csrc[r.id])]));
+    const out = ChartKit.buckets(data.outdoor, data.start, data.end);
+    const outB = back(cmp?.outdoor);
+    const n = Math.max(1, data.buckets || data.outdoor.length || 1);
+    const half = (data.end - data.start) / n / 2;
+    const sensed = rooms.filter((r) => r.pts.some(([, x]) => x !== null));
+    const H = 200;
+    const val = (pts, t) => ChartKit.at(pts, t, half * 1.01)?.[1] ?? null;
+    const t1 = (x) => (typeof x === "number" ? `${num1(x)} °C` : "—");
+    const anyReading = sensed.length > 0;
+    return this._ck.html("house", {
+      start: data.start, end: data.end, min: Math.min(6 * 3600, data.end - data.start),
+      summary: (w) => {
+        const lows = sensed.map((r) => ({ r, s: ChartKit.seen(r.pts, w) })).filter((x) => x.s.length);
+        if (!lows.length) return "Nothing recorded over this range yet.";
+        const warm = lows.reduce((a, b) => (Math.max(...b.s) > Math.max(...a.s) ? b : a));
+        const cold = lows.reduce((a, b) => (Math.min(...b.s) < Math.min(...a.s) ? b : a));
+        const os = ChartKit.seen(out, w);
+        return [`${lows.length} ${lows.length === 1 ? "room" : "rooms"} with a sensor`,
+          `warmest ${warm.r.name} ${num1(Math.max(...warm.s))} °C`, `coldest ${cold.r.name} ${num1(Math.min(...cold.s))} °C`,
+          os.length ? `outside ${num1(Math.min(...os))} to ${num1(Math.max(...os))} °C` : null].filter(Boolean).join(" · ");
+      },
+      latest: " · latest",
+      readout: (t, w) => {
+        const p = ChartKit.at(out, t) || [t];
+        const at = p[0];
+        const vals = sensed.filter((r) => !w.hidden.has(r.id)).map((r) => {
+          const x = val(r.pts, at), was = cmpOf[r.id] ? val(cmpOf[r.id], at) : null;
+          return { k: r.name, v: t1(x), was: cmpOf[r.id] ? t1(was).replace(" °C", "") : null, swc: "sw", sw: `background:${r.colour}` };
+        });
+        if (!w.hidden.has("out")) vals.push({ k: "Outside", v: t1(val(out, at)), was: outB ? t1(val(outB, at)).replace(" °C", "") : null, swc: "sw odash", sw: "" });
+        return { t: at, time: RoomThermostatPage._when(at - half), vals, tail: cmp && (outB || Object.values(cmpOf).some(Boolean)) ? `was = ${RoomThermostatPage._when(at - half - shift)}` : "" };
+      },
+      snapLabel: (t) => RoomThermostatPage._when(t),
+      panels: (w) => {
+        const shown = sensed.filter((r) => !w.hidden.has(r.id));
+        const showOut = !w.hidden.has("out");
+        const values = [...shown.flatMap((r) => [...ChartKit.seen(r.pts, w), ...ChartKit.seen(cmpOf[r.id], w)]), ...(showOut ? [...ChartKit.seen(out, w), ...ChartKit.seen(outB, w)] : [])];
+        const sc = RoomThermostatPage._degScale(values, H);
+        const zero = sc.lo < 0 && sc.hi > 0 ? `<line x1="0" x2="1000" y1="${sc.y(0).toFixed(1)}" y2="${sc.y(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : "";
+        const faint = shown.filter((r) => cmpOf[r.id]).map((r) => `<path d="${ChartKit.path(cmpOf[r.id], w, sc.y)}" fill="none" stroke="${r.colour}" stroke-opacity=".35" stroke-width="1.25" vector-effect="non-scaling-stroke"></path>`).join("")
+          + (showOut && outB ? `<path d="${ChartKit.path(outB, w, sc.y)}" fill="none" stroke="var(--c-out)" stroke-opacity=".35" stroke-width="1.25" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></path>` : "");
+        const outLine = showOut ? `<path d="${ChartKit.path(out, w, sc.y)}" fill="none" stroke="var(--c-out)" stroke-width="1.75" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></path>` : "";
+        const lines = shown.map((r) => `<path d="${ChartKit.path(r.pts, w, sc.y)}" fill="none" stroke="${r.colour}" stroke-width="1.75" vector-effect="non-scaling-stroke"></path>`).join("");
+        const noOut = showOut && !out.some(([, x]) => x !== null) ? (this._house?.outdoor_sensor ? "Nothing recorded outside over this range." : "No outdoor sensor: choose one on Season.") : "";
+        return `<div class="ck-p" style="height:280px">${ChartKit.ylabs(sc.ticks, RoomThermostatPage._deg)}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}${zero}${faint}${outLine}${lines}</svg>${
+          anyReading ? "" : `<div class="ck-empty">Nothing recorded over this range yet.</div>`}</div>${noOut ? `<div class="small" style="margin:8px 0 0 var(--pl)">${esc(noOut)}</div>` : ""}`;
+      },
+      legend: [...rooms.filter((r) => sensed.includes(r)).map((r) => ({ id: r.id, label: r.name, swc: "sw", sw: `background:${r.colour}` })),
+        { id: "out", label: "Outside", swc: "sw odash", sw: "" }],
+    });
   }
 
   _perRoom(data, rooms, period) {
@@ -2946,8 +3545,8 @@ class RoomThermostatPage extends HTMLElement {
     const was = (text) => (cmp ? `<span class="small was">${esc(text)}</span>` : "");
     const rows = rooms.map((room) => ({ room, r: data.table.rooms[room.id], c: cmp?.rooms?.[room.id] }))
       .filter(({ r }) => r && (typeof r.cold === "number" || typeof r.ran === "number"));
-    const label = cmp ? (this._compareOptions().find(([key]) => key === v.cmp)?.[1] || "") : "";
-    const partial = [data.table, cmp].filter(Boolean).find((tb) => tb.source === "days" && Object.values(tb.rooms).some((r) => r.days && r.known < r.days));
+    const label = cmp ? (this._compareOptions(v.span, data).find(([key]) => key === v.cmp)?.[1] || "") : "";
+    const partial = [data.table, cmp].filter(Boolean).find((tb) => tb.source === "days" && Object.values(tb.rooms || {}).some((r) => r.days && r.known < r.days));
     const partialNote = partial ? (() => {
       const r = Object.values(partial.rooms).find((x) => x.days && x.known < x.days);
       return ` Below target is known for ${r.known} of ${r.days} days${partial === cmp ? " in the comparison" : ""}: before Room Thermostat kept its own daily summary, only temperatures and heating hours were recorded for the long term, not targets.`;
@@ -2971,16 +3570,21 @@ class RoomThermostatPage extends HTMLElement {
 
   roomHistory() {
     const room = this._room(this._s.route.id);
-    if (!room) return `<main>${this._missing()}</main>`;
+    if (!room) return this._missing();
     const v = this._hv();
-    const rh = this._answer("room", `${room.id}|${v.rspan}`);
-    const period = rh?.data ? RoomThermostatPage._period(rh.data.start, rh.data.end) : "";
-    const toolbar = `<div class="toolbar"><div class="seg" role="group" aria-label="Range">${[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"]].map(([k, label]) =>
-      `<button class="${v.rspan === k ? "on" : ""}" aria-pressed="${v.rspan === k}" data-act="hx-rspan" data-v="${k}">${label}</button>`).join("")}</div><span class="spacer"></span><span class="small">${esc(period)}</span></div>`;
+    const msg = this._rhMsg(room.id);
+    const rh = msg ? this._answer("room", JSON.stringify(msg)) : null;
+    const d = rh?.data || null;
+    const ranges = this._rangeSeg("hx-rspan", v.rspan, [["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]);
+    const custom = v.rspan === "custom" ? this._cdates("r", v.rfrom, v.rto) : "";
+    const check = `<label class="check"><input type="checkbox" data-hx="rcompare"${v.rcompare ? " checked" : ""}>Compare with</label>`;
+    const dd = this._dd("hx-rcmp", this._compareOptions(v.rspan, d), v.rcmp, { aria: "Comparison period", right: true, disabled: !v.rcompare });
+    const toolbar = `<div class="toolbar">${ranges}${custom}${check}${dd}<span class="spacer"></span><span class="small">${d ? esc(RoomThermostatPage._period(d.start, d.end)) : ""}</span></div>`;
+    if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
     if (!rh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
     if (rh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(rh.error)}</div></div></main>`;
-    const d = rh.data;
-    return `<main>${toolbar}${this._roomKpis(room, d)}${this._roomRates(room, d)}${this._roomChart(room, d)}${this._roomOutside(d)}</main>`;
+    const cmp = v.rcompare && d.compare ? d.compare : null;
+    return `<main>${toolbar}${this._roomKpis(room, d, cmp)}${this._roomRates(room, d)}${this._roomChart(room, d, cmp)}</main>`;
   }
 
   _whenText(ts, d) {
@@ -2989,16 +3593,21 @@ class RoomThermostatPage extends HTMLElement {
     return d.end - d.start <= 86400 ? `at ${hhmm(at)}` : `${DAYS[at.getDay()]} ${at.getDate()} at ${hhmm(at)}`;
   }
 
-  _roomKpis(room, d) {
+  _roomKpis(room, d, cmp) {
     const f = d.figures || {};
+    const c = cmp ? cmp.figures || {} : null;
     const kinds = [...new Set((d.lanes || []).filter((l) => l.kind !== "ac").map((l) => (l.kind === "floor" ? "Floor" : "Radiators")))];
     const fromDays = f.source === "days" ? `over ${f.days} days` : "";
-    const cell = (label, value, unit, sub) => `<div class="cell"><span class="lbl">${label}</span><span class="read">${value}${value === "—" ? "" : `<span class="unit">${unit}</span>`}</span><span class="small">${esc(sub)}</span></div>`;
+    const deg1 = (x) => (typeof x === "number" ? `${number(x)} °C` : "—");
+    const hrs = (x) => (typeof x === "number" ? `${Math.round(x)} h` : "—");
+    const cell = (label, value, unit, sub, was) => `<div class="cell"><span class="lbl">${label}</span><span class="read">${value}${value === "—" ? "" : `<span class="unit">${unit}</span>`}</span><span class="small">${esc(sub)}</span>${
+      cmp ? `<span class="small">was ${esc(was)}</span>` : ""}</div>`;
+    const acOn = room.allow_ac_heat && typeof d.ac_ran === "number";
     return `<section><div class="grid g4">
-      ${cell("Coldest", number(f.cold), "°C", this._whenText(f.cold_at, d) || fromDays)}
-      ${cell("Warmest", number(f.warm), "°C", this._whenText(f.warm_at, d) || fromDays)}
-      ${cell("Heating ran", typeof f.ran === "number" ? String(Math.round(f.ran)) : "—", "h", kinds.join(" and ") || "no heater")}
-      ${cell("AC boost ran", room.allow_ac_heat && typeof d.ac_ran === "number" ? number(d.ac_ran) : "—", "h", room.allow_ac_heat ? "the air conditioner heating" : "not used for heat")}
+      ${cell("Coldest", number(f.cold), "°C", this._whenText(f.cold_at, d) || fromDays, deg1(c?.cold))}
+      ${cell("Warmest", number(f.warm), "°C", this._whenText(f.warm_at, d) || fromDays, deg1(c?.warm))}
+      ${cell("Heating ran", typeof f.ran === "number" ? String(Math.round(f.ran)) : "—", "h", kinds.join(" and ") || "no heater", hrs(c?.ran))}
+      ${cell("AC boost ran", acOn ? number(d.ac_ran) : "—", "h", room.allow_ac_heat ? "the air conditioner heating" : "not used for heat", acOn && typeof cmp?.ac_ran === "number" ? `${number(cmp.ac_ran)} h` : "—")}
     </div></section>`;
   }
 
@@ -3018,25 +3627,23 @@ class RoomThermostatPage extends HTMLElement {
     </div></section>`;
   }
 
-  _roomChart(room, d) {
-    const temp = RoomThermostatPage._tempScale([...d.temp, ...d.target], 200);
+  _roomChart(room, d, cmp) {
+    const temp = ChartKit.buckets(d.temp, d.start, d.end);
+    const target = ChartKit.buckets(d.target, d.start, d.end);
     const hasHum = Array.isArray(d.humidity);
-    const hy = (h) => 200 - ((h - 20) / 60) * 200;
-    const at = (t) => RoomThermostatPage._at(t, d.start, d.end) * 1000;
-    const hum = hasHum ? RoomThermostatPage._path(d.humidity.map((h) => (typeof h === "number" ? Math.max(20, Math.min(80, h)) : h)), hy) : "";
-    const laneColour = (kind) => (kind === "floor" ? FLOOR : kind === "ac" ? AC : RAD);
-    // Forty-eight blocks whatever the range, as the canvas draws them: filled where it ran.
-    const cells = (spans, dot) => Array.from({ length: 48 }, (_, b) => {
-      const a = d.start + ((d.end - d.start) * b) / 48;
-      const z = d.start + ((d.end - d.start) * (b + 1)) / 48;
-      return `<div${spans.some(([x, y]) => x < z && y > a) ? ` style="${dot}"` : ""}></div>`;
-    }).join("");
-    const lanes = (d.lanes || []).map((l) => {
-      const short = l.kind === "floor" ? "FLR" : l.kind === "ac" ? "AC" : "RAD";
-      const name = l.kind === "floor" ? "Floor" : l.kind === "ac" ? "AC boost" : "Radiators";
-      return { short, name, dot: laneColour(l.kind), html: cells(l.spans, laneColour(l.kind)) };
-    });
-    const humTicks = [80, 60, 40, 20].map((v) => ({ v, top: `${(((80 - v) / 60) * 100).toFixed(2)}%` }));
+    const hum = hasHum ? ChartKit.buckets(d.humidity, d.start, d.end) : null;
+    const out = ChartKit.buckets(d.outdoor || [], d.start, d.end);
+    const shift = cmp ? d.start - cmp.start : 0;
+    const back = (vals) => (cmp && Array.isArray(vals) ? ChartKit.buckets(vals, cmp.start, cmp.end).map(([t, x]) => [t + shift, x]) : null);
+    const tempB = back(cmp?.temp);
+    const outB = back(cmp?.outdoor);
+    const half = (d.end - d.start) / Math.max(1, d.temp.length) / 2;
+    const val = (pts, t) => ChartKit.at(pts, t, half * 1.01)?.[1] ?? null;
+    const H = 200;
+    const hy = (h) => H - ((Math.max(20, Math.min(80, h)) - 20) / 60) * H;
+    const FILL = { floor: "var(--c-floor)", ac: "var(--c-ac)", radiator: "var(--c-rad)" };
+    const lanes = (d.lanes || []).map((l) => ({ ...l, short: l.kind === "floor" ? "FLR" : l.kind === "ac" ? "AC" : "RAD",
+      name: l.kind === "floor" ? "Floor" : l.kind === "ac" ? "AC boost" : "Radiators", fill: FILL[l.kind] || FILL.radiator }));
     const SEV_WORD = { wet: "Humidity above 70 %", dry: "Humidity below 35 %" };
     const SUB = {
       wet: "Moisture condenses on cold walls and windows at this level, and mould can start if it happens most days. Ventilate or run the extractor fan longer.",
@@ -3048,40 +3655,67 @@ class RoomThermostatPage extends HTMLElement {
       const day = sameDay(a, new Date()) ? "today" : sameDay(a, new Date(Date.now() - 86400000)) ? "yesterday" : `${DAYS[a.getDay()]} ${a.getDate()}`;
       return `<div class="row tall"><span class="status sev offline">Info</span><div class="grow"><div>${SEV_WORD[n.kind]} for ${esc(durText(Math.round((n.to - n.from) / 60)))}</div><div class="sub">${SUB[n.kind]}</div></div><span class="small">${esc(`${day} ${hhmm(a)}–${hhmm(b)}`)}</span></div>`;
     }).join("");
-    const nothing = !d.temp.some((x) => x !== null);
+    const nothing = !temp.some(([, x]) => x !== null);
+    const t1 = (x) => (typeof x === "number" ? `${num1(x)} °C` : "—");
+    const running = (t) => lanes.filter((l) => (l.spans || []).some(([a, b]) => a <= t && t < b)).map((l) => l.name);
+    const legend = [
+      { id: "temp", label: "Room °C", swc: "sw", sw: "background:var(--accent)" },
+      { id: "target", label: "Target", swc: "sw dash", sw: "" },
+      ...(hasHum ? [{ id: "hum", label: "Humidity % (right)", swc: "sw", sw: "background:var(--c-hum)" }] : []),
+      { id: "out", label: "Outside °C", swc: "sw odash", sw: "" },
+      { id: "heat", label: "Heating on", swc: "sw box edge", sw: "background:var(--heat-band)" },
+    ];
+    const extras = `${hasHum ? `<span><i class="sw box edge" style="background:var(--hum-band)"></i>40–60 % humidity</span>` : ""}${lanes.map((l) => `<span><i class="sw box" style="background:${l.fill}"></i>${esc(l.name)} ran</span>`).join("")}`;
+    const chart = this._ck.html("room", {
+      start: d.start, end: d.end, min: Math.min(3 * 3600, d.end - d.start), cls: hasHum ? "dual" : "",
+      summary: (w) => {
+        const ts = ChartKit.seen(temp, w), os = ChartKit.seen(out, w);
+        const on = (d.heating || []).reduce((s, [a, b]) => s + Math.max(0, Math.min(b, w.t1) - Math.max(a, w.t0)), 0);
+        return [ts.length ? `Room ${num1(Math.min(...ts))} to ${num1(Math.max(...ts))} °C` : "No room reading in this range",
+          os.length ? `outside ${num1(Math.min(...os))} to ${num1(Math.max(...os))} °C` : null,
+          `heating on ${Math.round((on / w.span) * 100)} % of the time`].filter(Boolean).join(" · ");
+      },
+      latest: " · latest",
+      readout: (t, w) => {
+        const at = (ChartKit.at(temp, t) || [t])[0];
+        const hid = w.hidden;
+        const vals = [];
+        if (!hid.has("temp")) vals.push({ k: "Room", v: t1(val(temp, at)), was: tempB ? t1(val(tempB, at)).replace(" °C", "") : null, swc: "sw", sw: "background:var(--accent)" });
+        if (!hid.has("target")) vals.push({ k: "Target", v: t1(val(target, at)), swc: "sw dash", sw: "" });
+        if (hasHum && !hid.has("hum")) { const h = val(hum, at); vals.push({ k: "Humidity", v: typeof h === "number" ? `${Math.round(h)} %` : "—", swc: "sw", sw: "background:var(--c-hum)" }); }
+        if (!hid.has("out")) vals.push({ k: "Outside", v: t1(val(out, at)), was: outB ? t1(val(outB, at)).replace(" °C", "") : null, swc: "sw odash", sw: "" });
+        const ran = running(at);
+        const heatOn = ran.length || (d.heating || []).some(([a, b]) => a <= at && at < b);
+        vals.push({ k: "Heating", v: ran.length ? ran.join(" + ") : heatOn ? "on" : "off", swc: "sw box", sw: heatOn ? "background:var(--accent)" : "background:var(--disabled)" });
+        return { t: at, time: RoomThermostatPage._when(at - half), vals, tail: cmp && (tempB || outB) ? `was = ${RoomThermostatPage._when(at - half - shift)}` : "" };
+      },
+      snapLabel: (t) => RoomThermostatPage._when(t),
+      panels: (w) => {
+        const hid = w.hidden;
+        const values = [...(hid.has("temp") ? [] : [...ChartKit.seen(temp, w), ...ChartKit.seen(tempB, w)]), ...(hid.has("target") ? [] : ChartKit.seen(target, w)),
+          ...(hid.has("out") ? [] : ChartKit.seen(out, w))];
+        const sc = RoomThermostatPage._degScale(values.length ? values : ChartKit.seen(temp, w), H);
+        const zero = sc.lo < 0 && sc.hi > 0 ? `<line x1="0" x2="1000" y1="${sc.y(0).toFixed(1)}" y2="${sc.y(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : "";
+        const showHum = hasHum && !hid.has("hum");
+        const humTicks = [80, 60, 40, 20].map((v) => ({ v, top: `${(((80 - v) / 60) * 100).toFixed(2)}%` }));
+        const line = (pts, stroke, extra = "") => `<path d="${ChartKit.path(pts, w, sc.y)}" fill="none" stroke="${stroke}" vector-effect="non-scaling-stroke"${extra}></path>`;
+        return `<div class="ck-p" style="height:260px">${ChartKit.ylabs(sc.ticks, RoomThermostatPage._deg)}${showHum ? ChartKit.ylabs(humTicks, (v) => `${v}%`, true) : ""}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
+            ${hid.has("heat") ? "" : ChartKit.spans(d.heating, w, H, "var(--heat-band)")}
+            ${showHum ? `<rect x="0" y="${hy(60).toFixed(1)}" width="1000" height="${(hy(40) - hy(60)).toFixed(1)}" fill="var(--hum-band)"></rect>` : ""}
+            ${ChartKit.grid(sc.ticks)}${zero}
+            ${tempB && !hid.has("temp") ? line(tempB, "var(--accent)", ' stroke-opacity=".35" stroke-width="1.5"') : ""}
+            ${showHum ? `<path d="${ChartKit.path(hum, w, hy)}" fill="none" stroke="var(--c-hum)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>` : ""}
+            ${hid.has("out") ? "" : line(out, "var(--c-out)", ' stroke-width="1.5" stroke-dasharray="6 4"')}
+            ${hid.has("target") ? "" : line(target, "var(--c-set)", ' stroke-width="1.5" stroke-dasharray="4 4"')}
+            ${hid.has("temp") ? "" : line(temp, "var(--accent)", ' stroke-width="2"')}
+          </svg>${nothing ? `<div class="ck-empty">Nothing recorded over this range yet.</div>` : ""}</div>
+          ${lanes.length ? `<div class="ck-lanes">${lanes.map((l) => `<div class="ck-lane"><span class="ln" title="${esc(l.name)}">${l.short}</span><svg viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">${ChartKit.spans(l.spans, w, 12, l.fill)}</svg></div>`).join("")}</div>` : ""}`;
+      },
+      legend, extras,
+    });
     return `<section><div class="sl"><span class="ilbl">Temperature, humidity and heating${hasHum ? this._info("humBand", HX_INFO.humBand[0], HX_INFO.humBand[1]) : ""}</span></div>
-      <div class="band"><div class="chart">
-        <div class="plot dual">${this._ylabs(temp.ticks)}${hasHum ? this._ylabs(humTicks, "%", true) : ""}
-          <svg viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
-            ${(d.heating || []).map(([a, b]) => `<rect x="${at(a).toFixed(1)}" y="0" width="${Math.max(1, at(b) - at(a)).toFixed(1)}" height="200" fill="var(--heat-band)"></rect>`).join("")}
-            ${hasHum ? `<rect x="0" y="${hy(60).toFixed(1)}" width="1000" height="${(hy(40) - hy(60)).toFixed(1)}" fill="var(--hum-band)"></rect>` : ""}
-            ${temp.ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-            ${hasHum ? `<path d="${hum}" fill="none" stroke="var(--c-hum)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>` : ""}
-            <path d="${RoomThermostatPage._path(d.target, temp.y)}" fill="none" stroke="var(--c-set)" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"></path>
-            <path d="${RoomThermostatPage._path(d.temp, temp.y)}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"></path>
-          </svg>${nothing ? `<div class="plot-empty small">Nothing recorded over this range yet.</div>` : ""}</div>
-        ${lanes.length ? `<div class="lanes dual">${lanes.map((l) => `<div class="lane"><span class="ln" title="${esc(l.name)}">${l.short}</span><div class="cells">${l.html}</div></div>`).join("")}</div>` : ""}
-        ${this._timeAxis(d.start, d.end).replace('class="xax abs"', 'class="xax abs dual"')}
-      </div>
-      <div class="legend">
-        <span><i class="sw" style="background:var(--accent)"></i>Room °C (left)</span>
-        <span><i class="sw" style="background:var(--c-set)"></i>Target</span>
-        ${hasHum ? `<span><i class="sw" style="background:var(--c-hum)"></i>Humidity % (right)</span><span><i class="sw box edge" style="background:var(--hum-band)"></i>40–60 % humidity</span>` : ""}
-        <span><i class="sw box edge" style="background:var(--heat-band)"></i>Heating on</span>
-        ${lanes.map((l) => `<span><i class="sw box" style="${l.dot}"></i>${esc(l.name)} ran</span>`).join("")}
-      </div>${notes}</div></section>`;
-  }
-
-  _roomOutside(d) {
-    const out = RoomThermostatPage._outScale(d.outdoor, 70);
-    return `<section><div class="sl">Outside</div><div class="band"><div class="chart">
-      <div class="plot" style="height:70px">${this._ylabs(out.ticks)}
-        <svg viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true">
-          <line x1="0" x2="1000" y1="${out.y(0).toFixed(1)}" y2="${out.y(0).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
-          <path d="${RoomThermostatPage._path(d.outdoor, out.y)}" fill="none" stroke="var(--muted)" stroke-width="1.5" vector-effect="non-scaling-stroke"></path>
-        </svg>${d.outdoor.some((p) => p !== null) ? "" : `<div class="plot-empty small">${this._house?.outdoor_sensor ? "Nothing recorded outside over this range." : "No outdoor sensor: choose one on House · Season."}</div>`}</div>
-      ${this._timeAxis(d.start, d.end)}
-    </div></div></section>`;
+      <div class="band">${chart}${notes}</div></section>`;
   }
 
   // ---- House · Weather ----------------------------------------------------------------------------
@@ -3089,11 +3723,23 @@ class RoomThermostatPage extends HTMLElement {
   weatherTab() {
     const v = this._hv();
     const toolbar = this._houseToolbar();
-    const wx = this._answer("weather", v.wspan);
-    if (!wx) return `<main>${toolbar}<div class="empty">Reading the weather…</div></main>`;
-    if (wx.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(wx.error)}</div></div></main>`;
+    const msg = this._wxMsg();
+    const wx = msg ? this._answer("weather", JSON.stringify(msg)) : null;
+    const controls = this._wxControls();
+    const head = (data) => `<div class="sl">Weather and heating <span class="est">· ${esc(v.wspan === "custom" && data?.days?.length ? RoomThermostatPage._period(dayT(data.days[0].date, 0), dayT(data.days[data.days.length - 1].date, 24)) : `last ${{ "7d": 7, "30d": 30, "90d": 90 }[v.wspan] || ""} days`)}</span></div>`;
+    const waiting = (text) => `<section>${head(null)}<div class="band"><div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div></div><div class="empty">${esc(text)}</div></div></section>`;
+    const forecast = this._forecastSection(wx?.data);
+    if (!msg) return `<main>${toolbar}${waiting("Pick a first day on or before the last day.")}${forecast}</main>`;
+    if (!wx) return `<main>${toolbar}${waiting("Reading the weather…")}${forecast}</main>`;
+    if (wx.error) return `<main>${toolbar}${waiting(wx.error)}${forecast}</main>`;
     const data = wx.data;
-    return `<main>${toolbar}${this._wxChart(data)}${this._wxStats(data)}${this._wxRooms(data)}${this._wxForecast(data)}</main>`;
+    if (!data.days?.length) return `<main>${toolbar}${waiting("Nothing recorded over this range yet.")}${forecast}</main>`;
+    return `<main>${toolbar}<section>${head(data)}<div class="band">${this._wxChart(data)}</div></section>${this._wxStats(data)}${this._wxRooms(data)}${forecast}</main>`;
+  }
+
+  _wxControls() {
+    const v = this._hv();
+    return `${this._rangeSeg("hx-wspan", v.wspan, [["7d", "7 d"], ["30d", "30 d"], ["90d", "90 d"], ["custom", "Custom"]])}${v.wspan === "custom" ? this._cdates("w", v.wfrom, v.wto) : ""}`;
   }
 
   _wxSourceInfo(data) {
@@ -3108,141 +3754,141 @@ class RoomThermostatPage extends HTMLElement {
   }
 
   _wxChart(data) {
-    const v = this._hv();
-    const D = data.days;
-    const N = D.length;
-    const hid = v.wxHidden;
-    const cx = v.wxCross === null || v.wxCross >= N ? N - 1 : v.wxCross;
-    const colX = (i) => ((i + 0.5) / N) * 1000;
-    const pctX = (i) => `${(((i + 0.5) / N) * 100).toFixed(2)}%`;
-    const f1 = (x) => (typeof x === "number" ? `${x < 0 ? "−" : ""}${Math.abs(x).toFixed(1)}` : "—");
-    const lineOf = (vals, y) => {
-      const parts = [];
-      let open = false;
-      vals.forEach((x, i) => {
-        if (typeof x !== "number") { open = false; return; }
-        parts.push(`${open ? "L" : "M"}${colX(i).toFixed(1)} ${y(x).toFixed(1)}`);
-        open = true;
-      });
-      return parts.join(" ");
-    };
-    const day = (iso) => { const [y, m, dd] = iso.split("-").map(Number); return new Date(y, m - 1, dd); };
-    // Outside
-    const mins = D.map((d) => d.out_min).filter((x) => typeof x === "number");
-    const maxs = D.map((d) => d.out_max).filter((x) => typeof x === "number");
-    const oLo = mins.length ? Math.floor(Math.min(...mins) / 5) * 5 : -5;
-    const oHi = maxs.length ? Math.max(oLo + 5, Math.ceil(Math.max(...maxs) / 5) * 5) : 15;
-    const oy = (x) => 120 - ((x - oLo) / (oHi - oLo)) * 120;
-    const oStep = oHi - oLo > 20 ? 10 : 5;
-    const oTicks = [];
-    for (let t = oLo; t <= oHi; t += oStep) oTicks.push({ v: t, y: oy(t), top: `${((oy(t) / 120) * 100).toFixed(2)}%` });
-    // The coldest-to-warmest band, one closed shape per run of known days.
-    const band = [];
-    let run = [];
-    D.concat([{}]).forEach((d, i) => {
-      if (typeof d.out_min === "number" && typeof d.out_max === "number") { run.push(i); return; }
-      if (run.length) {
-        band.push(`${run.map((k, j) => `${j ? "L" : "M"}${colX(k).toFixed(1)} ${oy(D[k].out_max).toFixed(1)}`).join(" ")} ${run.slice().reverse().map((k) => `L${colX(k).toFixed(1)} ${oy(D[k].out_min).toFixed(1)}`).join(" ")} Z`);
-        run = [];
-      }
-    });
-    const lastOut = [...D].reverse().find((d) => typeof d.out === "number");
-    // Heating, cooling below the line
-    const hv = D.map((d) => (typeof d.heat === "number" ? d.heat : 0));
-    const cv = D.map((d) => (typeof d.cool === "number" ? d.cool : 0));
-    const hasCool = cv.some((x) => x > 0);
-    const HH = 110, CH = hasCool ? 36 : 0, TH = HH + CH;
-    const hy = (x) => HH - (x / 24) * HH;
-    const bw = Math.max(2, (1000 / N) * 0.68);
-    const bars = [];
-    D.forEach((d, i) => {
-      const x = (colX(i) - bw / 2).toFixed(1);
-      if (hv[i] > 0) bars.push(`<rect x="${x}" y="${hy(hv[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(HH - hy(hv[i])).toFixed(1)}" fill="${i === cx ? "var(--accent)" : "var(--c-rad)"}"></rect>`);
-      if (cv[i] > 0) bars.push(`<rect x="${x}" y="${HH}" width="${bw.toFixed(1)}" height="${((Math.min(12, cv[i]) / 12) * CH).toFixed(1)}" fill="var(--c-ac)"></rect>`);
-    });
-    const hTicks = [24, 12, 0].map((t) => ({ v: t, top: `${((hy(t) / TH) * 100).toFixed(2)}%` }));
-    // Inside
+    const D = data.days.map((d) => ({ ...d, t: dayT(d.date, 12) }));
+    const start = dayT(D[0].date, 0), end = dayT(D[D.length - 1].date, 24);
+    const f1 = (x) => (typeof x === "number" ? num1(x) : "—");
+    const roomName = Object.fromEntries((this._rooms || []).map((r) => [r.id, r.name]));
     const targets = (this._rooms || []).map((room) => this.liveOf(room).target).filter((x) => typeof x === "number");
     const comfort = targets.length ? targets.reduce((a, b) => a + b, 0) / targets.length : 21;
-    const ins = D.map((d) => d.inside).filter((x) => typeof x === "number");
-    const iLo = Math.min(Math.floor(comfort) - 2, ...ins.map(Math.floor));
-    const iHi = Math.max(Math.ceil(comfort) + 2, ...ins.map(Math.ceil));
-    const iy = (x) => 70 - ((x - iLo) / (iHi - iLo)) * 70;
-    const iTicks = [iHi, Math.round((iHi + iLo) / 2), iLo].map((t) => ({ v: t, y: iy(t), top: `${((iy(t) / 70) * 100).toFixed(2)}%` }));
-    const lastIn = [...D].reverse().find((d) => typeof d.inside === "number");
-    // Glyphs and the picked day
-    const glyphs = N <= 30 && !hid.out;
-    const c = D[cx];
-    const roomName = Object.fromEntries((this._rooms || []).map((r) => [r.id, r.name]));
-    const top = Object.entries(c.rooms || {}).filter(([, x]) => typeof x === "number" && x > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    const vals = c.known ? [
-      ["Outside", typeof c.out === "number" ? `${f1(c.out)} °C (${f1(c.out_min)} to ${f1(c.out_max)})` : "not recorded"],
-      ["Wind", typeof c.wind === "number" ? `${c.wind.toFixed(0)} m/s${typeof c.gust === "number" ? `, gusts ${c.gust.toFixed(0)}` : ""}` : "not recorded"],
-      ["Cloud", typeof c.cloud === "number" ? `${Math.round(c.cloud)} %${c.cloud < 30 ? " · sunny" : ""}` : "not recorded"],
-      ["Heating", typeof c.heat === "number" ? `${c.heat.toFixed(1)} h` : "—"],
-      ...(c.cool > 0 ? [["Cooling", `${c.cool.toFixed(1)} h`]] : []),
-      ["Inside", typeof c.inside === "number" ? `${c.inside.toFixed(1)} °C` : "—"],
-    ] : [];
-    const pickedDate = `${dayLabel(day(c.date))}${c.today ? " · today so far" : ""}`;
-    const known = D.filter((d) => d.known && !d.today && typeof d.out === "number");
-    const coldest = known.length ? known.reduce((a, b) => (b.out < a.out ? b : a)) : null;
-    const totH = D.reduce((s, d) => s + (typeof d.heat === "number" ? d.heat : 0), 0);
-    const summary = [`${Math.round(totH)} heating hours`,
-      coldest ? `coldest day ${DAYS[day(coldest.date).getDay()]} ${day(coldest.date).getDate()} at ${f1(coldest.out)} °C` : null,
-      ins.length ? `inside held ${Math.min(...ins).toFixed(1)}–${Math.max(...ins).toFixed(1)} °C` : null].filter(Boolean).join(" · ");
-    const every = N === 7 ? 1 : N === 30 ? 5 : 15;
-    const xl = D.map((d, k) => ({ d, k })).filter(({ k }) => (N - 1 - k) % every === 0).map(({ d, k }) => {
-      const dt = day(d.date);
-      return `<span style="left:${pctX(k)}">${N === 7 ? `${DAYS[dt.getDay()]} ${dt.getDate()}` : `${dt.getDate()} ${MONTHS[dt.getMonth()]}`}</span>`;
-    }).join("");
-    const lg = [["out", "Outside", "sw", "background:var(--c-floor)"], ["heat", hasCool ? "Heating / cooling" : "Heating", "sw box", "background:var(--c-rad)"], ["ins", "Inside", "sw", "background:var(--accent)"]]
-      .map(([k, label, swc, sw]) => `<button type="button" class="lg${hid[k] ? " off" : ""}" aria-pressed="${!hid[k]}" data-act="hx-wxs" data-v="${k}"><i class="${swc}" style="${sw}"></i>${label}</button>`).join("");
     const src = this._wxSourceInfo(data);
-    return `<section><div class="sl">Weather and heating <span class="est">· last ${N} days</span></div>
-      <div class="band">
-        <div class="wx-top"><span class="small">${esc(summary)}</span><span class="spacer"></span>
-          <div class="seg" role="group" aria-label="Range">${[["7d", "7 d"], ["30d", "30 d"], ["90d", "90 d"]].map(([k, label]) =>
-            `<button class="${v.wspan === k ? "on" : ""}" aria-pressed="${v.wspan === k}" data-act="hx-wspan" data-v="${k}">${label}</button>`).join("")}</div></div>
-        <div class="wx-read" aria-live="polite"><span class="wx-d">${esc(pickedDate)}</span>
-          ${c.known ? vals.map(([k, x]) => `<span class="wx-v"><span class="small">${k}</span> <b>${esc(x)}</b></span>`).join("") : `<span class="wx-v small">Nothing recorded this day.</span>`}
-          ${c.known ? `<span class="wx-v small" style="white-space:normal">${esc(top.length ? `Most heating: ${top.map(([id, x]) => `${roomName[id] || id} ${x.toFixed(1)} h`).join(" · ")}` : "No heating this day")}</span>` : ""}</div>
-        <div class="wx-stack">
-          ${hid.out ? "" : `<div class="wx-pt">Outside · °C <span class="small">· line = daily average, band = coldest to warmest</span></div>
-            <div class="wx-p" style="height:120px">${this._ylabs(oTicks, "")}
-              ${lastOut ? `<div class="wx-rl" style="top:${((oy(lastOut.out) / 120) * 100).toFixed(1)}%;color:var(--c-floor)">${f1(lastOut.out)}°</div>` : ""}
-              <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
-                ${oTicks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-                ${oLo < 0 && oHi > 0 ? `<line x1="0" x2="1000" y1="${oy(0).toFixed(1)}" y2="${oy(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : ""}
+    const inWin = (w) => D.filter((d) => d.t >= w.t0 && d.t <= w.t1);
+    const pick = (t, w) => { const list = inWin(w); return list.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), list[list.length - 1] || D[D.length - 1]); };
+    let gk = "";
+    const chart = this._ck.html("wx", {
+      start, end, unit: 86400, min: Math.min(7 * 86400, end - start), cls: "slim wxk",
+      controls: this._wxControls(),
+      summary: (w) => {
+        const W = inWin(w);
+        const known = W.filter((d) => d.known && !d.today && typeof d.out === "number");
+        const coldest = known.length ? known.reduce((a, b) => (b.out < a.out ? b : a)) : null;
+        const ins = W.map((d) => d.inside).filter((x) => typeof x === "number");
+        const totH = W.reduce((s, d) => s + (typeof d.heat === "number" ? d.heat : 0), 0);
+        const cd = coldest ? new Date(coldest.t * 1000) : null;
+        return [`${Math.round(totH)} heating hours`, coldest ? `coldest day ${DAYS[cd.getDay()]} ${cd.getDate()} at ${f1(coldest.out)} °C` : null,
+          ins.length ? `inside held ${Math.min(...ins).toFixed(1)}–${Math.max(...ins).toFixed(1)} °C` : null].filter(Boolean).join(" · ");
+      },
+      latest: "",
+      readout: (t, w) => {
+        const c = pick(t, w);
+        const hid = w.hidden;
+        const top = Object.entries(c.rooms || {}).filter(([, x]) => typeof x === "number" && x > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        const vals = !c.known ? [] : [
+          ...(hid.has("out") ? [] : [{ k: "Outside", v: typeof c.out === "number" ? `${f1(c.out)} °C (${f1(c.out_min)} to ${f1(c.out_max)})` : "not recorded", swc: "sw", sw: "background:var(--c-floor)" }]),
+          { k: "Wind", v: typeof c.wind === "number" ? `${c.wind.toFixed(0)} m/s${typeof c.gust === "number" ? `, gusts ${c.gust.toFixed(0)}` : ""}` : "not recorded" },
+          { k: "Cloud", v: typeof c.cloud === "number" ? `${Math.round(c.cloud)} %${c.cloud < 30 ? " · sunny" : ""}` : "not recorded" },
+          ...(hid.has("heat") ? [] : [{ k: "Heating", v: typeof c.heat === "number" ? `${c.heat.toFixed(1)} h` : "—", swc: "sw box", sw: "background:var(--c-rad)" }]),
+          ...(c.cool > 0 && !hid.has("heat") ? [{ k: "Cooling", v: `${c.cool.toFixed(1)} h`, swc: "sw box", sw: "background:var(--c-ac)" }] : []),
+          ...(hid.has("ins") ? [] : [{ k: "Inside", v: typeof c.inside === "number" ? `${c.inside.toFixed(1)} °C` : "—", swc: "sw", sw: "background:var(--accent)" }]),
+        ];
+        const tail = !c.known ? "Nothing recorded this day." : top.length ? `Most heating: ${top.map(([id, x]) => `${roomName[id] || id} ${x.toFixed(1)} h`).join(" · ")}` : "No heating this day";
+        return { t: c.t, time: `${dayLabel(new Date(c.t * 1000))}${c.today ? " · today so far" : ""}`, vals, tail };
+      },
+      snaps: (w) => inWin(w).map((d) => d.t),
+      snapLabel: (t) => dayLabel(new Date(t * 1000)),
+      panels: (w) => {
+        const hid = w.hidden;
+        const W = inWin(w);
+        const N = Math.max(1, W.length);
+        const cx = w.at;
+        const lineOf = (key, y) => {
+          const parts = [];
+          let open = false;
+          for (const d of W) {
+            if (typeof d[key] !== "number") { open = false; continue; }
+            parts.push(`${open ? "L" : "M"}${w.x(d.t).toFixed(1)} ${y(d[key]).toFixed(1)}`);
+            open = true;
+          }
+          return parts.join(" ");
+        };
+        const out = [];
+        // Outside
+        if (!hid.has("out")) {
+          const mins = W.map((d) => d.out_min).filter((x) => typeof x === "number");
+          const maxs = W.map((d) => d.out_max).filter((x) => typeof x === "number");
+          const oLo = mins.length ? Math.floor(Math.min(...mins) / 5) * 5 : -5;
+          const oHi = maxs.length ? Math.max(oLo + 5, Math.ceil(Math.max(...maxs) / 5) * 5) : 15;
+          const sc = ChartKit.scale(oLo, oHi, 120, oHi - oLo > 20 ? 10 : 5);
+          const band = [];
+          let run = [];
+          W.concat([{}]).forEach((d) => {
+            if (typeof d.out_min === "number" && typeof d.out_max === "number") { run.push(d); return; }
+            if (run.length) {
+              band.push(`${run.map((k, j) => `${j ? "L" : "M"}${w.x(k.t).toFixed(1)} ${sc.y(k.out_max).toFixed(1)}`).join(" ")} ${run.slice().reverse().map((k) => `L${w.x(k.t).toFixed(1)} ${sc.y(k.out_min).toFixed(1)}`).join(" ")} Z`);
+              run = [];
+            }
+          });
+          const lastOut = [...W].reverse().find((d) => typeof d.out === "number");
+          const glyphs = W.length <= 31 ? `<div class="wx-g" aria-hidden="true">${W.map((d) => {
+            const sky = typeof d.cloud !== "number" ? "" : d.cloud < 30 ? "wg sun" : d.cloud >= 60 ? "wg cloud" : "";
+            const windy = typeof d.wind === "number" && d.wind >= 7;
+            return sky || windy ? `<span class="wx-gc" style="left:${(w.f(d.t) * 100).toFixed(2)}%">${sky ? `<i class="${sky}"></i>` : ""}${windy ? `<i class="wg wind">≋</i>` : ""}</span>` : "";
+          }).join("")}</div>` : "";
+          out.push(`<div class="ck-pt">Outside · °C <span class="small">· line = daily average, band = coldest to warmest</span></div>
+            <div class="ck-p" style="height:120px">${ChartKit.ylabs(sc.ticks, (v) => `${v < 0 ? "−" : ""}${Math.abs(v)}`)}
+              ${lastOut ? `<div class="ck-rl" style="top:${((sc.y(lastOut.out) / 120) * 100).toFixed(1)}%;color:var(--c-floor)">${f1(lastOut.out)}°</div>` : ""}
+              <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}
+                ${oLo < 0 && oHi > 0 ? `<line x1="0" x2="1000" y1="${sc.y(0).toFixed(1)}" y2="${sc.y(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : ""}
                 ${band.map((p) => `<path d="${p}" fill="var(--c-floor)" fill-opacity=".16" stroke="none"></path>`).join("")}
-                <path d="${lineOf(D.map((d) => d.out), oy)}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
-              </svg></div>
-            ${glyphs ? `<div class="wx-g" aria-hidden="true">${D.map((d, k) => {
-              const sky = typeof d.cloud !== "number" ? "" : d.cloud < 30 ? "wg sun" : d.cloud >= 60 ? "wg cloud" : "";
-              const windy = typeof d.wind === "number" && d.wind >= 7;
-              return sky || windy ? `<span class="wx-gc" style="left:${pctX(k)}">${sky ? `<i class="${sky}"></i>` : ""}${windy ? `<i class="wg wind">≋</i>` : ""}</span>` : "";
-            }).join("")}</div>` : ""}`}
-          ${hid.heat ? "" : `<div class="wx-pt">Heating · hours a day <span class="small">· hours, averaged over rooms</span></div>
-            <div class="wx-p" style="height:${TH}px">${this._ylabs(hTicks, " h").replace(">0 h<", ">0<")}
-              <svg viewBox="0 0 1000 ${TH}" preserveAspectRatio="none" aria-hidden="true">
-                ${[24, 12, 0].map((t) => `<line x1="0" x2="1000" y1="${hy(t).toFixed(1)}" y2="${hy(t).toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-                ${bars.join("")}
-                <line x1="0" x2="1000" y1="${HH}" y2="${HH}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
-              </svg>${hasCool ? `<div class="wx-cl small" style="top:${HH + 4}px">cooling (AC) below the line</div>` : ""}</div>`}
-          ${hid.ins ? "" : `<div class="wx-pt">Inside · house average · °C <span class="small">· flat = comfort held</span></div>
-            <div class="wx-p" style="height:70px">${this._ylabs(iTicks, "")}
-              ${lastIn ? `<div class="wx-rl" style="top:${((iy(lastIn.inside) / 70) * 100).toFixed(1)}%;color:var(--accent-ink)">${lastIn.inside.toFixed(1)}°</div>` : ""}
+                <path d="${lineOf("out", sc.y)}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+              </svg></div>${glyphs}`);
+          gk = glyphs ? `<div class="wx-gk small"><span><i class="wg sun"></i>sunny (little cloud)</span><span><i class="wg cloud"></i>cloudy</span><span><i class="wg wind">≋</i>windy</span><span class="ilbl">${esc(src.label)}${this._info("wxSource", src.label, src.text)}</span></div>` : "";
+        } else gk = "";
+        // Heating, cooling below the line
+        if (!hid.has("heat")) {
+          const hasCool = W.some((d) => d.cool > 0);
+          const HH = 110, CH = hasCool ? 36 : 0, TH = HH + CH;
+          const hy = (x) => HH - (Math.min(24, x) / 24) * HH;
+          const bw = Math.max(2, (86400 / w.span) * 1000 * 0.68);
+          const bars = W.map((d) => {
+            const x = (w.x(d.t) - bw / 2).toFixed(1);
+            return (d.heat > 0 ? `<rect x="${x}" y="${hy(d.heat).toFixed(1)}" width="${bw.toFixed(1)}" height="${(HH - hy(d.heat)).toFixed(1)}" fill="${d.t === cx ? "var(--accent)" : "var(--c-rad)"}"></rect>` : "")
+              + (d.cool > 0 ? `<rect x="${x}" y="${HH}" width="${bw.toFixed(1)}" height="${((Math.min(12, d.cool) / 12) * CH).toFixed(1)}" fill="var(--c-ac)"></rect>` : "");
+          }).join("");
+          const ticks = [24, 12, 0].map((v) => ({ v, y: hy(v), top: `${((hy(v) / TH) * 100).toFixed(2)}%` }));
+          out.push(`<div class="ck-pt">Heating · hours a day <span class="small">· hours, averaged over rooms</span></div>
+            <div class="ck-p" style="height:${TH}px">${ChartKit.ylabs(ticks, (v) => (v ? `${v} h` : "0"))}
+              <svg viewBox="0 0 1000 ${TH}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(ticks)}${bars}
+                <line x1="0" x2="1000" y1="${HH}" y2="${HH}" stroke="var(--muted)" stroke-width="1" vector-effect="non-scaling-stroke"></line></svg>
+              ${hasCool ? `<div class="wx-cl small" style="top:${HH + 4}px">cooling (AC) below the line</div>` : ""}</div>`);
+        }
+        // Inside
+        if (!hid.has("ins")) {
+          const ins = W.map((d) => d.inside).filter((x) => typeof x === "number");
+          const iLo = Math.min(Math.floor(comfort) - 2, ...ins.map(Math.floor));
+          const iHi = Math.max(Math.ceil(comfort) + 2, ...ins.map(Math.ceil));
+          const iy = (x) => 70 - ((x - iLo) / (iHi - iLo)) * 70;
+          const ticks = [iHi, Math.round((iHi + iLo) / 2), iLo].map((v) => ({ v, y: iy(v), top: `${((iy(v) / 70) * 100).toFixed(2)}%` }));
+          const lastIn = [...W].reverse().find((d) => typeof d.inside === "number");
+          out.push(`<div class="ck-pt">Inside · house average · °C <span class="small">· flat = comfort held</span></div>
+            <div class="ck-p" style="height:70px">${ChartKit.ylabs(ticks, String)}
+              ${lastIn ? `<div class="ck-rl" style="top:${((iy(lastIn.inside) / 70) * 100).toFixed(1)}%;color:var(--accent-ink)">${lastIn.inside.toFixed(1)}°</div>` : ""}
               <svg viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true">
                 <rect x="0" y="${iy(comfort + 0.5).toFixed(1)}" width="1000" height="${(iy(comfort - 0.5) - iy(comfort + 0.5)).toFixed(1)}" fill="var(--ok)" fill-opacity=".10"></rect>
-                ${iTicks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-                <path d="${lineOf(D.map((d) => d.inside), iy)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
-              </svg></div>`}
-          <div class="wx-x" style="left:calc(var(--pl) + (100% - var(--pl) - var(--pr)) * ${((cx + 0.5) / N).toFixed(4)})"></div>
-          <div class="wx-snap">${D.map((d, k) => `<button type="button" aria-label="Show ${esc(dayLabel(day(d.date)))}" data-act="hx-day" data-v="${k}"></button>`).join("")}</div>
-        </div>
-        <div class="wx-xax">${xl}</div>
-        ${glyphs ? `<div class="wx-gk small"><span><i class="wg sun"></i>sunny (little cloud)</span><span><i class="wg cloud"></i>cloudy</span><span><i class="wg wind">≋</i>windy</span><span class="ilbl">${esc(src.label)}${this._info("wxSource", src.label, src.text)}</span></div>` : ""}
-        <div class="legend"><span class="small">Show:</span>${lg}<span class="small">Tap a day to read it.</span></div>
-      </div></section>`;
+                ${ChartKit.grid(ticks)}
+                <path d="${lineOf("inside", iy)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+              </svg></div>`);
+        }
+        if (!out.length) out.push(`<div class="ck-p" style="height:60px"><div class="ck-empty">Every series is hidden. Turn one on below.</div></div>`);
+        void N;
+        return out.join("");
+      },
+      get after() { return gk; },
+      legend: [{ id: "out", label: "Outside", swc: "sw", sw: "background:var(--c-floor)" },
+        { id: "heat", label: D.some((d) => d.cool > 0) ? "Heating / cooling" : "Heating", swc: "sw box", sw: "background:var(--c-rad)" },
+        { id: "ins", label: "Inside", swc: "sw", sw: "background:var(--accent)" }],
+      hint: "Tap a day to read it",
+    });
+    return chart;
   }
 
   _wxStats(data) {
@@ -3283,51 +3929,146 @@ class RoomThermostatPage extends HTMLElement {
         <div class="small" style="margin-top:10px">Longer bar = the room needs much more heat when it gets colder: it loses heat fastest.</div></div></div></section>`;
   }
 
-  _wxForecast(data) {
-    const f = data.forecast;
-    let chart = `<div class="small">No forecast to show: ${data.source?.entity_id ? "the weather entity gave none." : "there is no weather entity."}</div>`;
-    if (Array.isArray(f) && f.length > 1) {
-      const t0 = f[0].t;
-      const t1 = f[f.length - 1].t;
-      const temps = f.map((p) => p.temp);
-      const lo = Math.min(-10, Math.floor(Math.min(...temps) / 10) * 10);
-      const hi = Math.max(10, Math.ceil(Math.max(...temps) / 10) * 10);
-      const fy = (x) => 90 - ((x - lo) / (hi - lo)) * 90;
-      const fx = (t) => ((t - t0) / Math.max(1, t1 - t0)) * 1000;
-      const ticks = [];
-      for (let x = hi; x >= lo; x -= 10) ticks.push({ v: x, y: fy(x), top: `${((fy(x) / 90) * 100).toFixed(2)}%` });
-      const minP = f.reduce((a, b) => (b.temp < a.temp ? b : a));
-      const minAt = new Date(minP.t * 1000);
-      const hour = minAt.getHours();
-      const part = hour < 6 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-      const xl = [];
-      const d = new Date(t0 * 1000);
-      d.setMinutes(0, 0, 0);
-      d.setHours(d.getHours() < 12 ? 12 : 24);
-      for (; d.getTime() / 1000 < t1; d.setHours(d.getHours() + 12)) {
-        const left = fx(d.getTime() / 1000) / 10;
-        if (left > 8 && left < 92) xl.push(`<span style="left:${left.toFixed(2)}%">${DAYS[d.getDay()]} ${hhmm(d)}</span>`);
-      }
-      chart = `<div class="wx-pt" style="margin-left:0">Next ${Math.round((t1 - t0) / 3600)} h · outside, as forecast (dashed)</div>
-        <div class="wx-p" style="height:90px">${this._ylabs(ticks)}
-          <svg viewBox="0 0 1000 90" preserveAspectRatio="none" aria-hidden="true">
-            ${ticks.map((t) => `<line x1="0" x2="1000" y1="${t.y.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
-            <path d="${f.map((p, k) => `${k ? "L" : "M"}${fx(p.t).toFixed(1)} ${fy(p.temp).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></path>
-          </svg>
-          <div class="wx-fl small" style="left:${(fx(minP.t) / 10).toFixed(1)}%;${fx(minP.t) > 700 ? "transform:translate(-100%,-120%);" : fx(minP.t) < 300 ? "transform:translate(0,-120%);" : ""}top:${((fy(minP.temp) / 90) * 100).toFixed(1)}%">${minP.temp < 0 ? "−" : ""}${Math.abs(minP.temp).toFixed(1)}° ${DAYS[minAt.getDay()]} ${part}</div></div>
-        <div class="wx-xax" style="margin-left:34px"><span style="left:0;transform:none">now</span>${xl.join("")}</div>`;
+  // ---- House · Weather · Forecast (0.23) ----------------------------------------------------------
+
+  _forecastSection(wxData) {
+    const head = `<div class="sl ilbl">Forecast${this._info("wxForecast", HX_INFO.wxForecast[0], HX_INFO.wxForecast[1])}</div>`;
+    const ans = this._fcAns;
+    if (!ans) return `<section>${head}<div class="band"><div class="empty">Reading the forecast…</div></div></section>`;
+    if (ans.error) return `<section>${head}<div class="band"><div class="row tall"><div class="grow"><div>The forecast could not be read</div><div class="sub">${esc(ans.error)}</div></div></div></div></section>`;
+    const f = ans.data || {};
+    const pend = this._fcPend || {};
+    const on = "enabled" in pend ? pend.enabled === true : f.enabled === true;
+    const ready = f.state === "ready" || (f.state !== "collecting" && Boolean(f.learned));
+    const live = ready && on;
+    const busy = Boolean(this._fcPend);
+    const fe = this._fcErr;
+    const errAt = (field) => (fe && fe.field === field ? `<div class="row">${ferrHtml(fe.msg)}</div>` : "");
+    const rows = [];
+    rows.push(`<div class="row tall"><div class="grow"><div>Use the forecast</div><div class="sub">Predictions use the Met.no forecast and how this house reacted to similar days. Nothing changes on its own: each part below can only suggest until you let it act.</div></div>
+      <button type="button" class="tog${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Use the forecast" data-act="hx-fc" data-v="${on ? "off" : "on"}"${busy ? " disabled" : ""}><span class="track"></span>${on ? "On" : "Off"}</button></div>${errAt("enabled")}`);
+    const p = f.progress || {};
+    const need = p.need || 30;
+    if (!ready) {
+      const days = Number(p.days) || 0;
+      const range = typeof p.low === "number" && typeof p.high === "number" ? `, outside from ${numT(p.low)} to ${numT(p.high)} °C so far` : " so far";
+      rows.push(`<div class="row tall"><div class="grow">
+          <div>Collecting · ${days} of ${need} heating days${range} (needs a ${plainT(p.spread_need ?? 10)} °C spread)</div>
+          <div class="fc-prog" role="progressbar" aria-label="Data collected" aria-valuemin="0" aria-valuemax="${need}" aria-valuenow="${days}"><div style="width:${Math.min(100, Math.round((days / need) * 100))}%"></div></div>
+          <div class="sub">${on ? "Starts by itself once enough is collected." : "Collecting runs even while the forecast is off."}</div>
+        </div><span class="status offline">Collecting</span></div>`);
+    } else {
+      const l = f.learned || {};
+      rows.push(`<div class="row"><div class="grow small">Learned from ${esc(l.days ?? "—")} heating days${typeof l.low === "number" && typeof l.high === "number" ? `, outside from ${numT(l.low)} to ${numT(l.high)} °C` : ""}. The forecast is fetched every hour.</div><span class="${on ? "status online" : "status offline"}">${on ? "Ready" : "Off"}</span></div>`);
     }
-    const recs = [
-      ["How much heating tomorrow will need", "Predicted from the forecast and how this house reacted to similar days.", "Room Thermostat"],
-      ["When to start warming a heated floor", "A floor needs hours to warm up, so on a cold morning it starts earlier.", "Underfloor heating"],
-      ["Boiler flow for a cold, windy night", "So radiators do not warm too slowly when it turns cold.", "Boiler"],
+    const hours = (f.hours || []).filter((h) => typeof h.t === "number");
+    rows.push(hours.length > 1 ? this._fcChart(f, hours, live, wxData)
+      : `<div class="row"><div class="grow small">No forecast to show: ${wxData?.source?.entity_id === null ? "there is no weather entity." : "the weather entity gave none yet."}</div></div>`);
+    rows.push(this._fcParts(f, ready, on, live, busy, errAt, pend));
+    return `<section>${head}<div class="band">${rows.join("")}</div></section>`;
+  }
+
+  _fcChart(f, hours, live, wxData) {
+    const step = Math.max(600, hours[1].t - hours[0].t);
+    const start = hours[0].t, end = hours[hours.length - 1].t + step;
+    const out = hours.map((h) => [h.t, typeof h.outside === "number" ? h.outside : null]);
+    const H = 150;
+    const hy = (v) => H - Math.min(1, Math.max(0, v)) * H * 0.6;
+    const nearest = (t) => hours.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    const when = (t) => { const d = new Date(t * 1000); return `${DAYS[d.getDay()]} ${hhmm(d)}`; };
+    // Met.no unless the weather entity says otherwise.
+    const st = typeof f.source === "string" ? this._hass?.states?.[f.source] : null;
+    const src = st ? (/met\.no/i.test(String(st.attributes?.attribution || "")) ? "Met.no" : st.attributes?.friendly_name || f.source)
+      : wxData?.source?.met_no === false ? (wxData.source.name || "the forecast") : "Met.no";
+    const legend = [{ id: "out", label: "Outside · forecast", swc: "sw", sw: "background:var(--c-floor)" }];
+    if (live) legend.push({ id: "heat", label: "Predicted heating · hours per hour, house average", swc: "sw box", sw: "background:var(--c-rad)" });
+    return this._ck.html("fc", {
+      start, end, min: Math.min(6 * 3600, end - start), cls: "dual", defaultAt: "start", latest: " · now",
+      summary: (w) => {
+        const seen = hours.filter((h) => h.t >= w.t0 && h.t <= w.t1 && typeof h.outside === "number");
+        const cold = seen.length ? seen.reduce((a, b) => (b.outside < a.outside ? b : a)) : null;
+        const tm = f.tomorrow;
+        return [`Next ${Math.round((end - start) / 3600)} h from ${src}`, cold ? `coldest ${num1(cold.outside)} °C ${when(cold.t)}` : null,
+          live && tm && typeof tm.hours_per_room === "number" ? `about ${Math.round(tm.hours_per_room)} h of heating tomorrow` : null].filter(Boolean).join(" · ");
+      },
+      readout: (t, w) => {
+        const h = nearest(t);
+        const vals = [];
+        if (!w.hidden.has("out")) vals.push({ k: "Outside", v: typeof h.outside === "number" ? `${num1(h.outside)} °C` : "—", swc: "sw", sw: "background:var(--c-floor)" });
+        if (live && !w.hidden.has("heat")) vals.push({ k: "Heating", v: typeof h.heat_h === "number" ? `${Math.round(h.heat_h * 60)} min that hour` : "—", swc: "sw box", sw: "background:var(--c-rad)" });
+        if (typeof h.wind === "number") vals.push({ k: "Wind", v: `${Math.round(h.wind)} m/s` });
+        return { t: h.t, time: when(h.t), vals };
+      },
+      snaps: (w) => hours.filter((h) => h.t >= w.t0 && h.t < w.t1).map((h) => h.t),
+      snapLabel: when,
+      axis: (w) => ChartKit.axis(w, { now: start }),
+      panels: (w) => {
+        const showOut = !w.hidden.has("out"), showBars = live && !w.hidden.has("heat");
+        const temps = ChartKit.seen(out, w);
+        const lo = Math.min(-10, Math.floor(Math.min(...temps, 0) / 5) * 5), hi = Math.max(10, Math.ceil(Math.max(...temps, 0) / 5) * 5);
+        const sc = ChartKit.scale(lo, hi, H, hi - lo > 30 ? 10 : 5);
+        const bw = (step / w.span) * 1000;
+        const bars = showBars ? hours.filter((h) => typeof h.heat_h === "number" && h.heat_h > 0 && h.t + step > w.t0 && h.t < w.t1).map((h) =>
+          `<rect x="${(w.x(h.t) + bw * 0.1).toFixed(1)}" y="${hy(h.heat_h).toFixed(1)}" width="${(bw * 0.8).toFixed(1)}" height="${(H - hy(h.heat_h)).toFixed(1)}" fill="var(--c-rad)" fill-opacity=".55"></rect>`).join("") : "";
+        const hTicks = [[1, "1 h"], [0.5, "½ h"], [0, "0"]].map(([v, l]) => ({ v: l, top: `${((hy(v) / H) * 100).toFixed(2)}%` }));
+        return `<div class="ck-p" style="height:150px">${ChartKit.ylabs(sc.ticks, RoomThermostatPage._deg)}${showBars ? ChartKit.ylabs(hTicks, String, true) : ""}
+          <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}
+            <line x1="0" x2="1000" y1="${sc.y(0).toFixed(1)}" y2="${sc.y(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>
+            ${bars}
+            ${showOut ? `<path d="${ChartKit.path(out, w, sc.y)}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></path>` : ""}
+          </svg></div>`;
+      },
+      legend,
+    });
+  }
+
+  /** The forecast's three parts, with what each says, its pill, and Suggest only | Act on its own. */
+  _fcParts(f, ready, on, live, busy, errAt, pend) {
+    const tz = this._hass?.config?.time_zone;
+    // Moments arrive as epoch seconds or ISO text; both read as the house's clock.
+    const clock = (x) => { const d = new Date(typeof x === "number" ? x * 1000 : x); return Number.isNaN(d.getTime()) ? "—" : zoned(d, tz).hhmm; };
+    const P = f.parts || {};
+    const floorOf = Object.fromEntries((this._rooms || []).map((r) => [r.id, this.heatOf(r).floor]));
+    const tm = f.tomorrow;
+    const partOf = (h) => (h < 6 ? "night" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening");
+    const cT = tm?.coldest ? tm.coldest.temp ?? tm.coldest.outside : null;
+    const coldest = typeof cT === "number" ? (() => { const d = new Date((typeof tm.coldest.t === "number" ? tm.coldest.t * 1000 : tm.coldest.t)); return ` · coldest ${num1(cT)} °C ${Number.isNaN(d.getTime()) ? "" : `${DAYS[d.getDay()]} ${partOf(d.getHours())}`}`; })() : "";
+    // What a part cannot do yet, in words.
+    const NOTE = { no_forecast: "No forecast from the weather entity yet", not_linked: "Link Boiler so this part can ask it for a flow",
+      no_boiler_flow: "Waiting to learn the base flow the boiler sends" };
+    const sugs = P.early_start?.suggestions || [];
+    const fl = P.boiler_flow?.suggestion || null;
+    const parts = [
+      { id: "tomorrow", title: "Heating tomorrow", for: "Room Thermostat · it only informs", seg: false, state: P.tomorrow?.state,
+        lines: P.tomorrow?.note && NOTE[P.tomorrow.note] ? [NOTE[P.tomorrow.note]] : [tm && typeof tm.hours_per_room === "number" ? `About ${Math.round(tm.hours_per_room)} h per room tomorrow${typeof tm.today_hours === "number" ? ` (today ${Math.round(tm.today_hours)} h)` : ""}${coldest}` : "Waiting for tomorrow's forecast"],
+        note: f.yesterday && typeof f.yesterday.predicted === "number" ? `Yesterday: predicted ${number(f.yesterday.predicted)} h, ran ${typeof f.yesterday.actual === "number" ? `${number(f.yesterday.actual)} h` : "—"}` : "",
+        info: "Tomorrow's forecast is matched with past days that had a similar outside temperature, wind and cloud. The hours the rooms heated on those days, averaged over rooms, are the prediction. The Yesterday line shows how close the last prediction came. This part only tells you; it changes nothing." },
+      { id: "early_start", title: "Start warming earlier on cold mornings", for: "Room Thermostat schedules · floor rooms most", seg: true, state: P.early_start?.state, mode: P.early_start?.mode,
+        lines: P.early_start?.note && NOTE[P.early_start.note] ? [NOTE[P.early_start.note]] : sugs.length ? sugs.map((s) => `${s.room}: start the ${clock(s.change_at)} change at ${clock(s.start_at)} (${floorOf[s.room_id] ? "floor warms" : "warms"} ${typeof s.rate === "number" ? number(s.rate) : "—"} °C/h, ${typeof s.outside === "number" ? numT(s.outside) : "—"} °C outside)`) : ["No room needs an earlier start"],
+        actNote: sugs.length ? `Acting: the room starts its schedule change that much earlier. Tomorrow ${sugs.map((s) => `${s.room} starts at ${clock(s.start_at)}`).join(", ")}.` : "Acting: a room starts its schedule change earlier when a cold morning needs it.",
+        info: "Each room has learned how fast it warms at a given outside temperature. When a cold morning means a room would reach its next target late, the change is started earlier by the time it needs. A heated floor warms slowly, so floor rooms move most. Never more than 3 h early." },
+      { id: "boiler_flow", title: "Boiler flow before a cold, windy night", for: "Boiler", seg: true, state: P.boiler_flow?.state, mode: P.boiler_flow?.mode,
+        lines: P.boiler_flow?.note && NOTE[P.boiler_flow.note] && !fl ? [NOTE[P.boiler_flow.note]] : [fl ? `Raise the base flow ${plainT(fl.from_flow)} → ${plainT(fl.to_flow)} °C from ${clock(fl.start)} (${typeof fl.coldest === "number" ? numT(fl.coldest) : "—"} °C${typeof fl.wind === "number" ? `, wind ${Math.round(fl.wind)} m/s` : ""})` : "No cold, windy night in the next 12 hours"],
+        actNote: fl ? `Acting: Room Thermostat asks the Boiler for ${plainT(fl.to_flow)} °C from ${clock(fl.start)}. Boiler still keeps its own limits.` : "Acting: Room Thermostat asks the Boiler for a higher flow before a cold, windy night. Boiler still keeps its own limits.",
+        info: "On a cold, windy night the rooms lose heat faster than the usual flow temperature can replace. From how the rooms coped on similar nights, this works out the base flow that keeps them at target, and from what time. Acting means Room Thermostat asks the Boiler for that flow." },
     ];
-    return `<section><div class="sl ilbl">Coming later: forecast <span class="status sev offline">Preview</span>${this._info("wxForecast", HX_INFO.wxForecast[0], HX_INFO.wxForecast[1])}</div>
-      <div class="band wx-later">
-        <div class="row tall"><div class="grow"><div>Needs about one heating season of data</div><div class="sub">Then the next 48 hours are predicted from the Met.no forecast. Suggestions come first; nothing changes automatically unless you turn it on. The same prediction feeds Boiler (flow temperature) and Underfloor heating (when to start warming the floor).</div></div></div>
-        <div class="chart">${chart}</div>
-        ${recs.map(([title, sub, to]) => `<div class="row tall"><span class="status sev offline">Preview</span><div class="grow"><div>${title}</div><div class="sub">${sub}</div></div><span class="small">${to}</span></div>`).join("")}
-      </div></section>`;
+    return parts.map((pt) => {
+      const mode = pt.id in pend ? pend[pt.id] : pt.mode;
+      const acting = live && pt.seg && mode === "act";
+      const [pill, cls] = !ready ? ["Collecting", "status offline"] : !on ? ["Off", "status offline"]
+        : pt.state === "collecting" ? ["Collecting", "status offline"] : acting || pt.state === "acts" ? ["Acts", "status online"] : ["Suggests", "status waiting"];
+      const lines = !ready ? ["Waiting for enough data"] : !on ? ["The forecast is switched off"] : pt.lines;
+      const note = live ? (acting ? pt.actNote : pt.note || "") : "";
+      const seg = pt.seg ? `<div class="seg" role="group" aria-label="${esc(pt.title)}: suggest or act">${[["suggest", "Suggest only"], ["act", "Act on its own"]].map(([k, label]) => {
+        const sel = (k === "act") === (mode === "act");
+        return `<button type="button" class="${sel ? "on" : ""}" aria-pressed="${sel}" data-act="hx-fcpart" data-v="${pt.id}:${k}"${!live || busy ? " disabled" : ""}>${label}</button>`;
+      }).join("")}</div>` : "";
+      return `<div class="row tall fpart"><div class="grow">
+          <div class="ilbl">${esc(pt.title)}${this._info(`fc-${pt.id}`, pt.title, pt.info)}</div>
+          ${lines.map((l) => `<div class="sub">${esc(l)}</div>`).join("")}${note ? `<div class="sub">${esc(note)}</div>` : ""}
+          <div class="small fp-for">For ${esc(pt.for)}</div>
+        </div><div class="fp-ctl"><span class="${cls}">${pill}</span>${seg}</div></div>${errAt(pt.id)}`;
+    }).join("");
   }
 
 }

@@ -25,6 +25,7 @@ from . import history_ws, websocket
 from .boiler_link import BoilerLink
 from .days import DayLog
 from .floor_link import FloorLink
+from .forecaster import Forecaster
 from .house_mode import away_is_over
 from .link_services import async_register_link_services
 from .page import async_register_page, async_setup_page_assets, async_unregister_page
@@ -68,6 +69,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["boiler_link"] = boiler
         await boiler.async_start()
         entry.async_on_unload(boiler.async_stop)
+        forecaster = Forecaster(hass, store)
+        hass.data[DOMAIN]["forecast"] = forecaster
+        await forecaster.async_start()
+        entry.async_on_unload(forecaster.async_stop)
         floor = FloorLink(hass, store)
         hass.data[DOMAIN]["floor_link"] = floor
         await floor.async_start()
