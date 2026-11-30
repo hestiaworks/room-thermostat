@@ -13,6 +13,8 @@ import logging
 from datetime import timedelta
 from typing import Any
 
+import voluptuous as vol
+
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -34,7 +36,8 @@ class FloorLink:
         self._latest: dict[str, dict[str, Any] | None] = {}
         self._sent: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
-        self._warned = False
+        # Rooms whose failure has been logged: once each, until one gets through again.
+        self._warned: set[str] = set()
 
     @property
     def linked(self) -> bool:
@@ -50,15 +53,17 @@ class FloorLink:
         self._unsubs.clear()
 
     async def _call(self, data: dict[str, Any]) -> bool:
+        room_id = data.get("room", "")
         try:
             await self.hass.services.async_call(UFH, "set_room_demand", data, blocking=True)
-        except (HomeAssistantError, ValueError) as err:
-            if not self._warned:
-                self._warned = True
-                _LOGGER.warning("Room Thermostat could not ask Underfloor heating for floor heat: %s", err)
+        except (HomeAssistantError, vol.Invalid, ValueError) as err:
+            if room_id not in self._warned:
+                self._warned.add(room_id)
+                _LOGGER.warning("Room Thermostat could not ask Underfloor heating for floor heat for %s: %s",
+                                room_id, err)
             return False
         # Heard again: the next failure is news and is logged.
-        self._warned = False
+        self._warned.discard(room_id)
         return True
 
     async def _send(self, room_id: str) -> None:
@@ -82,5 +87,9 @@ class FloorLink:
         if not self.linked:
             return
         for room_id, payload in list(self._latest.items()):
-            if payload is not None and self.store.room(room_id) is not None:
+            if payload is None or self.store.room(room_id) is None:
+                continue
+            try:
                 await self._send(room_id)
+            except Exception:  # noqa: BLE001 - one room must not stop the others' renewal
+                _LOGGER.exception("Room Thermostat could not renew floor heat for %s", room_id)

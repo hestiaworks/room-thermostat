@@ -146,6 +146,9 @@ class RoomConfig:
     # Keep the floor asking all heating season unless the room passes target + margin.
     keep_warm: bool = False
     keep_warm_margin: float = 3.0
+    # The floor's call reaches a loop only while Underfloor heating is linked;
+    # until then it is no reason to ask the boiler for water.
+    floor_linked: bool = True
 
 
 @dataclass(frozen=True)
@@ -208,6 +211,8 @@ class Decision:
     # Whether the room wants heat, before any window pause: what a room that
     # follows this one obeys.
     heat_call: bool = False
+    # The radiators' share of heat_demand: they want boiler water now.
+    radiator_demand: bool = False
 
 
 def _switch(
@@ -541,7 +546,8 @@ def decide(
     # Demand means the valve has had time to physically open, not that its
     # switch was energised. The floor's loops are Underfloor heating's, which
     # times its own actuators.
-    demand = (heaters_on and (now - changed_at) >= config.valve_travel) or floor_on
+    radiator_demand = heaters_on and (now - changed_at) >= config.valve_travel
+    demand = radiator_demand or (floor_on and config.floor_linked)
 
     if frost_active:
         action = ACTION_HEATING
@@ -572,4 +578,5 @@ def decide(
         ac_boosting=boosting,
         window_paused=window_paused,
         heat_call=heat_call or frost_active,
+        radiator_demand=radiator_demand,
     )

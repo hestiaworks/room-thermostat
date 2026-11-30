@@ -150,19 +150,33 @@ class RoomProblem(BinarySensorEntity):
                                            st.last_changed.timestamp() if st else self._started))
         return problems.room_problems(
             readings, devices, self._humidity, now, stale=room.stale_minutes * 60.0,
-            follows=bool(room.follow), windows=windows, window_delay=room.window_delay_min * 60.0,
+            follows=bool(room.follow), leader_blind=self._leader_blind(room),
+            floor_unlinked=room.floor and not self.hass.data[DOMAIN]["store"].house.ufh_link, windows=windows, window_delay=room.window_delay_min * 60.0,
             paused=self._paused_word(room), frost=room.frost_temperature)
 
+    def _leader_blind(self, room) -> str | None:
+        """The followed room's name while it gives this room nothing to follow."""
+        if not room.follow or room.temperature_sensor or room.extra_sensors:
+            return None
+        from .climate import leader_call
+
+        store = self.hass.data[DOMAIN]["store"]
+        if leader_call(self.hass, room.follow) is not None:
+            return None
+        leader = store.room(room.follow)
+        return leader.name if leader else "The room it follows"
+
     def _paused_word(self, room) -> str | None:
-        """What an open window stops in this room right now, as the climate entity runs."""
+        """What an open window stops in this room right now, as the climate entity runs:
+        only what Room Thermostat itself drives (radiators, the air conditioner)."""
         from homeassistant.helpers import entity_registry as er
 
         entity_id = er.async_get(self.hass).async_get_entity_id("climate", DOMAIN, self.room_id)
         state = self.hass.states.get(entity_id) if entity_id else None
         mode = state.state if state else None
-        if mode in ("heat", "heat_cool"):
+        if mode in ("heat", "heat_cool") and (room.heaters or (room.cooler and room.allow_ac_heat)):
             return "heating"
-        if mode == "cool" and room.window_pause_cooling:
+        if mode == "cool" and room.cooler and room.window_pause_cooling:
             return "cooling"
         return None
 

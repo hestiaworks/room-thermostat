@@ -1127,3 +1127,18 @@ def test_without_the_new_options_nothing_changes():
     assert decision.heaters_on is True
     assert decision.floor_on is False
     assert decision.window_paused is False
+
+
+def test_a_floor_with_no_underfloor_heating_link_is_no_demand_for_the_boiler():
+    room = config(has_heater=False, has_floor=True, floor_linked=False)
+    decision = decide(room, read(18.0), heat(), idle(), now=1000.0)
+    assert decision.floor_on is True
+    assert decision.heat_demand is False
+
+
+def test_the_radiators_own_demand_is_told_apart_from_the_floors():
+    room = config(has_heater=True, has_floor=True, valve_travel=0.0)
+    both = decide(room, read(18.0), heat(), idle(), now=1000.0)
+    assert (both.radiator_demand, both.heat_demand) == (True, True)
+    floor_only = decide(room, read(18.0, window_open_since=0.0), heat(), idle(), now=1000.0)
+    assert (floor_only.radiator_demand, floor_only.heat_demand) == (False, True)

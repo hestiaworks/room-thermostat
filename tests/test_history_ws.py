@@ -153,7 +153,10 @@ async def test_a_custom_range_must_start_before_it_ends(hass):
     await _house(hass)
     now = dt_util.utcnow().timestamp()
     conn = await _ask(hass, type="room_thermostat/house_history", span="custom", start=now, end=now - 10)
-    assert conn.error["code"] == "invalid_range"
+    assert conn.error["code"] == "invalid:start"
+    # Nothing older than the day log keeps.
+    conn = await _ask(hass, type="room_thermostat/house_history", span="custom", start=now - 401 * 86400, end=now)
+    assert conn.error["code"] == "invalid:start"
 
 
 @pytest.mark.recorder
@@ -216,3 +219,38 @@ async def test_the_day_log_keeps_yesterday_once_the_recorder_has_it(hass, freeze
     assert (bed["cold"], bed["warm"]) == (19.0, 21.5)
     # Once kept, a day is not read again.
     assert await log.async_catch_up() == 0
+
+
+def test_a_day_from_statistics_reads_every_sensor_of_a_room():
+    src = {"outdoor": None, "weather": None, "rooms": {"bed": {
+        "name": "Bedroom", "climate": "climate.bed", "sensor": "sensor.a", "sensors": ["sensor.a", "sensor.b"],
+        "humidity": None, "demand": None}}}
+    stats = {
+        "sensor.a": [{"start": h * H, "mean": 20.0, "min": 19.0, "max": 21.0} for h in range(24)],
+        "sensor.b": [{"start": h * H, "mean": 22.0, "min": 18.0, "max": 23.0} for h in range(24)],
+    }
+    bed = row_from_statistics("2026-09-01", 0, 24 * H, src, stats)["rooms"]["bed"]
+    assert (bed["cold"], bed["warm"], bed["mean"], bed["covered"]) == (18.0, 23.0, 21.0, 24.0)
+
+
+@pytest.mark.recorder
+async def test_the_day_log_does_not_ask_again_for_days_it_found_empty(hass, monkeypatch):
+    from custom_components.room_thermostat import days
+
+    await _house(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    log = hass.data[DOMAIN]["days"]
+    asked = []
+
+    async def rough(_hass, _store, wanted):
+        asked.append(len(wanted))
+        return {}
+
+    async def exact(_hass, _store, wanted, until=None):
+        return {}
+
+    monkeypatch.setattr(days, "async_rows_from_statistics", rough)
+    monkeypatch.setattr(days, "async_rows_from_states", exact)
+    await log.async_catch_up()
+    await log.async_catch_up()
+    assert len(asked) == 1

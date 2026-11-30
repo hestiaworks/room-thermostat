@@ -237,3 +237,14 @@ def test_a_door_opened_for_a_moment_is_not_a_problem():
     door = [WindowState("binary_sensor.entry_door", "on", NOW - 3 * M)]
     [p] = room_problems(Reading("21.0", NOW, NOW), [], [], NOW, windows=door, window_delay=60.0, paused=None)
     assert p.title == "Door open 3 min"
+
+
+def test_a_follower_of_a_blind_room_is_told_why_it_warms_through():
+    [p] = room_problems([], [], [], NOW, follows=True, leader_blind="Living")
+    assert (p.key, p.severity) == ("follow_blind", "warning")
+    assert p.title == "Living has no reading — this room is warmed 10 min in every hour"
+
+
+def test_a_floor_room_with_no_underfloor_heating_link_is_a_warning():
+    [p] = room_problems(Reading("21.0", NOW, NOW), [], [], NOW, floor_unlinked=True)
+    assert (p.key, p.severity) == ("floor_unlinked", "warning")

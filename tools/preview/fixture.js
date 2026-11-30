@@ -133,7 +133,7 @@ const climate = (entityId, name, roomId, extra) => [entityId, {
 }];
 const nowS = () => Date.now() / 1000;
 /** A sensor as the climate reports it: value, whether it counts, when it last reported. */
-const live = (id, value, minsAgo = 3, stale = 90) => ({ entity_id: id, value, live: minsAgo < stale, last_reported: nowS() - minsAgo * 60 });
+const live = (id, value, minsAgo = 3, stale = 90) => ({ entity_id: id, value, live: minsAgo < stale });
 
 /** A room's problem sensor, as the backend writes it: titles without the room's name. */
 const problemSensor = (roomId, problems) => [`binary_sensor.${roomId.replace("-", "_")}_problem`, {

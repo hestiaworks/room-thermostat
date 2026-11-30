@@ -18,7 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from . import history
 from .const import DOMAIN
-from .days import DayLog, async_rows_from_states, bounds, sources
+from .days import KEEP_DAYS, DayLog, async_rows_from_states, bounds, sources
 from .figures import (
     cooling_rate,
     heating_rate,
@@ -146,7 +146,10 @@ async def ws_house_history(hass, connection, msg) -> None:
     if msg["span"] == "custom":
         start, end = msg.get("start"), min(msg.get("end") or now, now)
         if start is None or end - start < 3600:
-            connection.send_error(msg["id"], "invalid_range", "Pick a start before the end.")
+            connection.send_error(msg["id"], "invalid:start", "Pick a start before the end.")
+            return
+        if start < now - KEEP_DAYS * 86400:
+            connection.send_error(msg["id"], "invalid:start", f"Pick a start within the last {KEEP_DAYS} days.")
             return
     else:
         end = now

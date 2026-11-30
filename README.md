@@ -95,6 +95,26 @@ off; the entry itself is created by the integration and comes back if deleted.
 away from the air conditioners' exhaust. One in October afternoon sun reads
 40 °C, which drags the average up and holds the heating off on a cold day.
 
+## More than one sensor, windows, and the air conditioner as a boost
+
+- **Several temperature sensors:** the room uses their average. A sensor that
+  has not reported for 90 min (adjustable) is left out; if every one is silent
+  the room is warmed 10 min in every hour until one reports.
+- **Windows and doors:** while one is open for a minute (adjustable), radiators
+  and the air conditioner pause. Floor loops are paused by Underfloor heating
+  after its own delay. Frost protection still applies.
+- **The air conditioner as a boost:** in a room that also has radiators or a
+  floor, "Use the air conditioner for heat" now runs the air conditioner only
+  while the room is clearly below target (1.0 °C, stopping at 0.3 °C below);
+  the radiators or floor keep running. **Changed in 0.22:** before, such a room
+  heated with the air conditioner alone and kept its valves shut.
+- **Floor rooms:** a room marked "Heated by Underfloor heating" asks Underfloor
+  heating for heat, and Underfloor heating opens its loops. "Keep the floor
+  warm" keeps the loop open all heating season unless the room passes target
+  by a safety margin.
+- **Follow another room:** a room without a sensor heats whenever the room it
+  follows calls for heat.
+
 ## Schedules and Hold
 
 A room can follow a schedule: periods that each start at a time and set the

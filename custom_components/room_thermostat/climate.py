@@ -7,6 +7,7 @@ control.py, where it can be tested without a house.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 from collections.abc import Callable
 from typing import Any
@@ -155,12 +156,27 @@ def sensor_readings(hass: HomeAssistant, entity_ids: list[str], stale_s: float,
         reported = getattr(state, "last_reported", None) or (state.last_updated if state else None)
         at = reported.timestamp() if reported else None
         live = value is not None and at is not None and now - at < stale_s
-        out.append({"entity_id": entity_id, "value": value, "live": live, "last_reported": at})
+        # No report time here: it moves with every report, and the recorder
+        # would write the thermostat each time. The page reads it from the sensor.
+        out.append({"entity_id": entity_id, "value": value, "live": live})
     return out
 
 
+def leader_call(hass: HomeAssistant, leader: str) -> tuple[bool, bool] | None:
+    """(calls for heat, frost-protecting) of a followed room, or None while it
+    gives nothing to follow: gone, not yet started, or with no reading itself."""
+    data = hass.data.get(DOMAIN, {})
+    store = data.get("store")
+    if store is None or store.room(leader) is None:
+        return None
+    call = data.get("calls", {}).get(leader)
+    if call is None or not call[2]:
+        return None
+    return call[0], call[1]
+
+
 def average(readings: list[dict[str, Any]]) -> float | None:
-    values = [r["value"] for r in readings if r["live"]]
+    values = [r["value"] for r in readings if r["live"] and r["value"] is not None and math.isfinite(r["value"])]
     return round(sum(values) / len(values), 2) if values else None
 
 
@@ -172,9 +188,11 @@ def _number(hass: HomeAssistant, entity_id: str | None) -> float | None:
     if state is None or state.state in ("unknown", "unavailable"):
         return None
     try:
-        return float(state.state)
+        value = float(state.state)
     except ValueError:
         return None
+    # nan and inf are a sensor's fault, not a temperature: missing, not poison.
+    return value if math.isfinite(value) else None
 
 
 class RoomThermostat(ClimateEntity, RestoreEntity):
@@ -255,6 +273,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
     def _following(self) -> str | None:
         """The room this one follows: only a room with no sensor of its own does."""
         room = self._room
+        if room is None:
+            return None
         return room.follow if room.follow and not self._sensors else None
 
     def _readings(self) -> list[dict[str, Any]]:
@@ -582,6 +602,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             window_pause_cooling=room.window_pause_cooling,
             keep_warm=room.keep_warm,
             keep_warm_margin=room.keep_warm_margin,
+            floor_linked=bool(self.hass.data[DOMAIN]["store"].house.ufh_link),
             cooling_strategy=room.cooling_strategy,
             offset_correction=room.offset_correction,
             parked_setpoint=room.parked_setpoint,
@@ -624,7 +645,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         hvac_mode, target, low, high = self._request()
         reading = average(self._readings())
         leader = self._following
-        call = self.hass.data[DOMAIN].get("calls", {}).get(leader) if leader else None
+        # A followed room that is blind, gone or not yet started leaves this one
+        # blind too: it warms through, as any room with no reading does.
+        call = leader_call(self.hass, leader) if leader else None
         decision = control.decide(
             self._config(),
             control.Readings(
@@ -636,7 +659,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                     else None
                 ),
                 window_open_since=self._window_since(),
-                follow_call=(bool(call and call[0]) if leader else None),
+                follow_call=(call[0] if call else None),
                 follow_frost=bool(call and call[1]),
             ),
             control.Request(
@@ -657,12 +680,19 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
         await self._command(decision)
 
-        demand_changed = decision.heat_demand != self._demand
+        # What the boiler is asked for: radiator water whenever the radiators
+        # want it, floor water only when the floor alone does.
+        room = self._room
+        legacy = any("under_floor" in h for h in room.heaters)
+        kind = "radiator" if decision.radiator_demand and not legacy else (
+            "floor" if room.floor or legacy else "radiator")
+        mine = self.hass.data[DOMAIN].setdefault(self._room_id, {})
+        demand_changed = decision.heat_demand != self._demand or (
+            decision.heat_demand and mine.get("kind") != kind)
+        mine["kind"] = kind
         if demand_changed:
             self._demand = decision.heat_demand
-            self.hass.data[DOMAIN].setdefault(self._room_id, {})["demand"] = (
-                self._demand
-            )
+            mine["demand"] = self._demand
         # Written before anyone is told, so what they read back (the boiler's
         # reason reads this room's target) is this decision and not the last.
         self.async_write_ha_state()
@@ -673,7 +703,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
         # The rooms that follow this one obey its call.
         calls = self.hass.data[DOMAIN].setdefault("calls", {})
-        call = (decision.heat_call, decision.frost_active)
+        call = (decision.heat_call, decision.frost_active, reading is not None)
         if calls.get(self._room_id) != call:
             calls[self._room_id] = call
             async_dispatcher_send(self.hass, SIGNAL_CALL, self._room_id)
@@ -851,6 +881,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
     @callback
     def _call_changed(self, room_id: str) -> None:
+        # The record may have lost this room a moment before its entity goes.
+        if self._room is None:
+            return
         if room_id == self._following:
             self.hass.async_create_task(self._apply())
 

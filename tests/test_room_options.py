@@ -297,6 +297,7 @@ async def test_a_floor_room_asks_the_boiler_for_floor_heat_with_the_away_target(
     hass.services.async_register("ebus_boiler", "cancel_heat", record)
     ufh(hass)
     await hub(hass)
+    await link_ufh(hass)
     await hass.services.async_call(DOMAIN, "link", {"domain": "ebus_boiler", "entry_id": "b", "version": "0.1.11"},
                                    blocking=True, return_response=True)
     made = await room(hass, temperature_sensor="sensor.a", floor=True)
@@ -322,3 +323,198 @@ async def test_a_floor_room_taken_away_stops_asking(hass):
     await hass.data[DOMAIN]["store"].async_delete_room(made.id)
     await hass.async_block_till_done()
     assert calls[-1] == {**calls[-2], "demand": False} or calls[-1]["demand"] is False
+
+
+# --- review fixes -----------------------------------------------------------------
+
+
+def problems_of(hass, entity="binary_sensor.hall_problem"):
+    return hass.states.get(entity).attributes["problems"]
+
+
+async def _refresh_problems(hass, freezer):
+    await tick(hass, freezer, timedelta(seconds=61))
+
+
+async def test_a_follower_of_a_blind_room_warms_through_and_says_why(hass, freezer):
+    """1. The room it follows has no reading: this room is as blind as it, and warms through."""
+    hass.states.async_set("sensor.living", "unavailable")
+    hass.states.async_set("switch.living", "off")
+    hass.states.async_set("switch.hall", "off")
+    turn_on, _off = switches(hass)
+    await hub(hass)
+    lead = await room(hass, "Living", temperature_sensor="sensor.living", heaters=["switch.living"])
+    await room(hass, "Hall", heaters=["switch.hall"], follow=lead.id)
+    await heat(hass, "climate.hall")
+    assert any("switch.hall" in c.data["entity_id"] for c in turn_on)
+    await _refresh_problems(hass, freezer)
+    [p] = [p for p in problems_of(hass) if p["key"] == "follow_blind"]
+    assert p["title"] == "Living has no reading — this room is warmed 10 min in every hour"
+    assert hass.states.get("binary_sensor.hall_problem").state == "on"
+
+
+async def test_a_follower_switched_off_still_warms_through_when_its_room_is_blind(hass):
+    """Frost must always be possible."""
+    hass.states.async_set("sensor.living", "unavailable")
+    hass.states.async_set("switch.hall", "off")
+    turn_on, _off = switches(hass)
+    await hub(hass)
+    lead = await room(hass, "Living", temperature_sensor="sensor.living", heaters=["switch.living"])
+    await room(hass, "Hall", heaters=["switch.hall"], follow=lead.id)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.hall").state == "off"
+    assert any("switch.hall" in c.data["entity_id"] for c in turn_on)
+
+
+async def test_deleting_the_followed_room_stops_the_follow(hass, freezer):
+    """2. The follower forgets the room and its last call, and is blind until set again."""
+    hass.states.async_set("sensor.living", "18.0")
+    hass.states.async_set("switch.living", "off")
+    hass.states.async_set("switch.hall", "off")
+    switches(hass)
+    await hub(hass)
+    store = hass.data[DOMAIN]["store"]
+    lead = await room(hass, "Living", temperature_sensor="sensor.living", heaters=["switch.living"])
+    hall = await room(hass, "Hall", heaters=["switch.hall"], follow=lead.id)
+    await heat(hass, "climate.living")
+    assert lead.id in hass.data[DOMAIN]["calls"]
+    await store.async_delete_room(lead.id)
+    await hass.async_block_till_done()
+    assert store.room(hall.id).follow is None
+    assert lead.id not in hass.data[DOMAIN]["calls"]
+    await _refresh_problems(hass, freezer)
+    assert any(p["key"] == "sensor_silent" for p in problems_of(hass))
+
+
+async def test_a_deleted_rooms_thermostat_ignores_a_late_call(hass):
+    """11. A call arriving between the record losing the room and its entity going."""
+    hass.states.async_set("sensor.a", "18.0")
+    await hub(hass)
+    made = await room(hass, temperature_sensor="sensor.a", heaters=["switch.radiator"])
+    entity = entity_of(hass, "climate.bedroom")
+    store = hass.data[DOMAIN]["store"]
+    store._rooms = [r for r in store._rooms if r.id != made.id]
+    entity._call_changed("someone")
+
+
+def boiler(hass):
+    calls = []
+
+    async def record(call):
+        calls.append((call.service, dict(call.data)))
+
+    hass.services.async_register("ebus_boiler", "request_heat", record)
+    hass.services.async_register("ebus_boiler", "cancel_heat", record)
+    return calls
+
+
+async def link_boiler(hass):
+    await hass.services.async_call(DOMAIN, "link", {"domain": "ebus_boiler", "entry_id": "b", "version": "0.1.11"},
+                                   blocking=True, return_response=True)
+
+
+async def test_radiators_calling_ask_for_radiator_water_and_the_floor_alone_for_floor_water(hass, freezer):
+    """3. A room with radiators and a floor; the window pauses the radiators, the floor goes on."""
+    hass.states.async_set("sensor.a", "18.0")
+    hass.states.async_set("switch.radiator", "off")
+    hass.states.async_set("binary_sensor.window", "off")
+    switches(hass)
+    ufh(hass)
+    calls = boiler(hass)
+    await hub(hass)
+    await link_ufh(hass)
+    await link_boiler(hass)
+    made = await room(hass, temperature_sensor="sensor.a", heaters=["switch.radiator"], floor=True,
+                      windows=["binary_sensor.window"], valve_travel=0)
+    await heat(hass)
+    service, data = calls[-1]
+    assert (service, data["kind"], data["source"]) == ("request_heat", "radiator", f"room_thermostat.{made.id}")
+    hass.states.async_set("binary_sensor.window", "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, timedelta(seconds=62))
+    assert ("cancel_heat", {"source": f"room_thermostat.{made.id}"}) in calls
+    service, data = calls[-1]
+    assert (service, data["kind"], data["source"]) == ("request_heat", "floor", f"room_thermostat.{made.id}_floor")
+
+
+async def test_a_floor_room_without_underfloor_heating_asks_the_boiler_for_nothing(hass, freezer):
+    """6. No loop opens, so no water is wanted; the room says so."""
+    hass.states.async_set("sensor.a", "18.0")
+    calls = boiler(hass)
+    await hub(hass)
+    await link_boiler(hass)
+    await room(hass, temperature_sensor="sensor.a", floor=True)
+    await heat(hass)
+    assert not [c for c in calls if c[0] == "request_heat"]
+    await _refresh_problems(hass, freezer)
+    [p] = [p for p in problems_of(hass, "binary_sensor.bedroom_problem") if p["key"] == "floor_unlinked"]
+    assert p["severity"] == "warning"
+    assert p["title"] == "Heated by Underfloor heating, but Underfloor heating is not linked — no loop opens"
+
+
+async def test_a_sensor_reporting_the_same_value_does_not_write_the_thermostat(hass, freezer):
+    """4. Nothing in the recorded state moves with every report."""
+    hass.states.async_set("sensor.a", "20.0")
+    hass.states.async_set("sensor.b", "21.0")
+    await hub(hass)
+    await room(hass, temperature_sensor="sensor.a", extra_sensors=["sensor.b"], heaters=["switch.radiator"])
+    before = hass.states.get("climate.bedroom").last_updated
+    assert all("last_reported" not in s for s in attrs(hass)["sensors"])
+    freezer.tick(timedelta(seconds=40))
+    hass.states.async_set("sensor.a", "20.0")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.bedroom").last_updated == before
+
+
+async def test_a_sensor_reading_nan_is_left_out(hass):
+    """5. One bad sensor cannot poison the room."""
+    hass.states.async_set("sensor.a", "20.0")
+    hass.states.async_set("sensor.b", "nan")
+    await hub(hass)
+    await room(hass, temperature_sensor="sensor.a", extra_sensors=["sensor.b"], heaters=["switch.radiator"])
+    assert attrs(hass)["current_temperature"] == 20.0
+
+
+async def test_a_floor_only_rooms_window_pauses_nothing_here(hass, freezer):
+    """7. Underfloor heating pauses the loops; Room Thermostat has nothing to pause."""
+    hass.states.async_set("sensor.a", "18.0")
+    hass.states.async_set("binary_sensor.window", "on")
+    ufh(hass)
+    await hub(hass)
+    await link_ufh(hass)
+    await room(hass, temperature_sensor="sensor.a", floor=True, windows=["binary_sensor.window"])
+    await heat(hass)
+    await tick(hass, freezer, timedelta(minutes=2))
+    [p] = [p for p in problems_of(hass, "binary_sensor.bedroom_problem") if p["key"] == "window"]
+    assert p["title"] == "Window open 2 min"
+
+
+async def test_one_failing_floor_room_does_not_stop_the_others(hass, freezer, caplog):
+    """5. Each room warns once for itself; a refusal of any kind is caught; renewal goes on."""
+    import logging
+
+    import voluptuous as vol
+
+    hass.states.async_set("sensor.a", "18.0")
+    hass.states.async_set("sensor.b", "18.0")
+    sent, failing = [], set()
+
+    async def record(call):
+        if call.data["room"] in failing:
+            raise vol.Invalid("refused")
+        sent.append(call.data["room"])
+
+    hass.services.async_register("underfloor_heating", "set_room_demand", record)
+    await hub(hass)
+    await link_ufh(hass)
+    bad = await room(hass, "Bad", temperature_sensor="sensor.a", floor=True)
+    failing.add(bad.id)
+    good = await room(hass, "Good", temperature_sensor="sensor.b", floor=True)
+    with caplog.at_level(logging.WARNING):
+        await heat(hass, "climate.bad")
+        await heat(hass, "climate.good")
+        sent.clear()
+        await hass.data[DOMAIN]["floor_link"]._renew()
+    assert sent == [good.id]
+    assert caplog.text.count("could not ask Underfloor heating") == 1

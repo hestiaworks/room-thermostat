@@ -48,6 +48,9 @@ class BoilerLink:
         self.hass = hass
         self.store = store
         self._demand: dict[str, bool] = {}
+        # The source each room last asked under: it changes with the kind, and
+        # the old one must be cancelled rather than left to expire.
+        self._asked: dict[str, str] = {}
         self._unsubs = []
         self._warned = False
 
@@ -81,8 +84,13 @@ class BoilerLink:
             unsub()
         self._unsubs.clear()
 
+    def _kind(self, room: Room) -> str:
+        """What the room wants now (radiator water whenever its radiators call),
+        as its thermostat last worked it out; the room's make-up until then."""
+        return self.hass.data.get(DOMAIN, {}).get(room.id, {}).get("kind") or heat_kind(room)
+
     def _source(self, room: Room) -> str:
-        return f"{DOMAIN}.{room.id}" + ("_floor" if heat_kind(room) == "floor" else "")
+        return f"{DOMAIN}.{room.id}" + ("_floor" if self._kind(room) == "floor" else "")
 
     def _reason(self, room: Room) -> str:
         entity_id = er.async_get(self.hass).async_get_entity_id("climate", DOMAIN, room.id)
@@ -107,9 +115,14 @@ class BoilerLink:
         self._warned = False
 
     async def _request(self, room: Room) -> None:
-        kind = heat_kind(room)
+        kind = self._kind(room)
+        source = self._source(room)
+        old = self._asked.get(room.id)
+        if old and old != source:
+            await self._call("cancel_heat", {"source": old})
+        self._asked[room.id] = source
         await self._call("request_heat", {
-            "source": self._source(room), "kind": kind,
+            "source": source, "kind": kind,
             "label": room.name + (" floor" if kind == "floor" else ""), "reason": self._reason(room),
         })
 
@@ -123,7 +136,8 @@ class BoilerLink:
         if demand:
             self.hass.async_create_task(self._request(room))
         elif was:
-            self.hass.async_create_task(self._call("cancel_heat", {"source": self._source(room)}))
+            source = self._asked.pop(room_id, None) or self._source(room)
+            self.hass.async_create_task(self._call("cancel_heat", {"source": source}))
 
     async def _renew(self, _now=None) -> None:
         if not self.linked:

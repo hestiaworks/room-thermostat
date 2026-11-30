@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
-from .const import SIGNAL_ROOM, SIGNAL_ROOMS, STORE_KEY, STORE_VERSION
+from .const import DOMAIN, SIGNAL_ROOM, SIGNAL_ROOMS, STORE_KEY, STORE_VERSION
 from .model import House, Room
 
 
@@ -70,9 +70,19 @@ class RoomStore:
         return room
 
     async def async_delete_room(self, room_id: str) -> None:
-        self._rooms = [room for room in self._rooms if room.id != room_id]
+        """Take a room away. A room that followed it follows nobody now (it has
+        no sensor, so it warms through and says so until it is set again), and
+        the room's last call for heat goes with it."""
+        from dataclasses import replace
+
+        followers = [room.id for room in self._rooms if room.follow == room_id]
+        self._rooms = [replace(room, follow=None) if room.follow == room_id else room
+                       for room in self._rooms if room.id != room_id]
+        self._hass.data.get(DOMAIN, {}).get("calls", {}).pop(room_id, None)
         await self._async_save()
         async_dispatcher_send(self._hass, SIGNAL_ROOMS)
+        for follower in followers:
+            async_dispatcher_send(self._hass, SIGNAL_ROOM, follower)
 
     async def async_update_house(self, data: dict[str, Any]) -> House:
         self._house = House.from_dict({**self._house.to_dict(), **data})

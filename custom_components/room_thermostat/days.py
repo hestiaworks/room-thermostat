@@ -52,6 +52,7 @@ def sources(hass: HomeAssistant, store) -> dict[str, Any]:
             "name": room.name,
             "climate": registry.async_get_entity_id("climate", DOMAIN, room.id),
             "sensor": room.temperature_sensor,
+            "sensors": [x for x in (room.temperature_sensor, *room.extra_sensors) if x],
             "humidity": room.humidity_sensor,
             "demand": registry.async_get_entity_id("sensor", DOMAIN, f"{room.id}_heat_demand_number"),
         }
@@ -123,9 +124,14 @@ def row_from_statistics(day: str, start: float, end: float, src: dict[str, Any],
             row["out_max"] = max((r["max"] for r in out if r.get("max") is not None), default=None)
     rooms = {}
     for room_id, room in src["rooms"].items():
-        temps = rows(room["sensor"])
+        # Every sensor of the room: coldest and warmest of any, each hour's mean the average of theirs.
+        temps = [r for sensor in room.get("sensors") or [room["sensor"]] for r in rows(sensor)]
         demand = rows(room["demand"])
-        means = [r["mean"] for r in temps if r.get("mean") is not None]
+        hours: dict[float, list[float]] = {}
+        for r in temps:
+            if r.get("mean") is not None:
+                hours.setdefault(_ts(r["start"]), []).append(r["mean"])
+        means = [sum(v) / len(v) for v in hours.values()]
         if not means and not demand:
             continue
         cold = min((r["min"] for r in temps if r.get("min") is not None), default=None)
@@ -173,7 +179,7 @@ async def async_rows_from_statistics(hass: HomeAssistant, store, days: list[date
     _, last = bounds(max(days))
     wanted = [src["outdoor"] if src["outdoor"] and not src["outdoor"].startswith("weather.") else None]
     for room in src["rooms"].values():
-        wanted += [room["sensor"], room["demand"]]
+        wanted += [*(room.get("sensors") or [room["sensor"]]), room["demand"]]
     stats = await history.async_statistics(hass, [w for w in wanted if w], first, last)
     out = {}
     for day in days:
@@ -192,12 +198,15 @@ class DayLog:
         self.store = store
         self._file: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._days: dict[str, dict[str, Any]] = {}
+        # Days already looked for and found with nothing to say: not asked again.
+        self._empty: set[str] = set()
         self._unsubs: list = []
         self._running = False
 
     async def async_start(self, delay: float = 120.0) -> None:
         data = await self._file.async_load() or {}
         self._days = dict(data.get("days", {}))
+        self._empty = set(data.get("empty", []))
         self._unsubs.append(async_track_time_change(self.hass, self._nightly, hour=0, minute=10, second=0))
         # Not at once: a starting Home Assistant has better things to do than read ninety days back.
         self._unsubs.append(async_call_later(self.hass, delay, self._nightly))
@@ -220,7 +229,8 @@ class DayLog:
         try:
             today = dt_util.now().date()
             missing = [today - timedelta(days=n) for n in range(1, BACKFILL_DAYS + 1)
-                       if (today - timedelta(days=n)).isoformat() not in self._days]
+                       if (today - timedelta(days=n)).isoformat() not in self._days
+                       and (today - timedelta(days=n)).isoformat() not in self._empty]
             if not missing:
                 return 0
             # A day whose start the recorder has already purged is read from the statistics
@@ -239,9 +249,11 @@ class DayLog:
                 if row["rooms"] or row["out"] is not None:
                     added[key] = row
             self._days.update(added)
+            self._empty |= {d.isoformat() for d in missing} - set(added)
             oldest = (today - timedelta(days=KEEP_DAYS)).isoformat()
             self._days = {k: v for k, v in self._days.items() if k >= oldest}
-            await self._file.async_save({"days": self._days})
+            self._empty = {k for k in self._empty if k >= oldest}
+            await self._file.async_save({"days": self._days, "empty": sorted(self._empty)})
             return len(added)
         finally:
             self._running = False

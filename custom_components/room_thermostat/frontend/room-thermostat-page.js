@@ -2175,7 +2175,7 @@ class RoomThermostatPage extends HTMLElement {
       : (this._rates[room.id] || "Measuring the rate…") + (heat.win ? " · window open" : "");
     const rate = hasSensor
       ? `<span class="small ilbl">${esc(rateWords)}${this._info("rate", RATE_INFO[0], RATE_INFO[1])}</span>` : "";
-    sections.push(`<section><div class="sl">${esc(room.name)} now<button class="btn sm quiet" data-act="room-history" data-v="${esc(room.id)}">See it in the house history</button></div>
+    sections.push(`<section><div class="sl">${esc(room.name)} now</div>
       <div class="grid g4">
         <div class="cell"><span class="lbl">Room</span><span class="huge">${live.temperature == null ? "—" : number(live.temperature)}${live.temperature == null ? "" : `<span class="unit" style="font-size:20px">°C</span>`}</span><span class="small" title="${esc(sensorsOf(room).join(", "))}">${esc(this._sensorWord(room, live, "long"))}</span>${rate}</div>
         <div class="cell"><span class="lbl">Target</span>${target}</div>

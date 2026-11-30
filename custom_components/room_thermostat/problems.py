@@ -185,15 +185,29 @@ def humidity_problems(points: list[tuple[float, float | None]], start: float, en
 def room_problems(reading: Reading | list[Reading] | None, devices: list[Device], humidity: list[Problem],
                   now: float, *, stale: float = SILENT_S, follows: bool = False,
                   windows: list[WindowState] | None = None, window_delay: float = 60.0,
-                  paused: str | None = None, frost: float = 5.0) -> list[Problem]:
+                  paused: str | None = None, frost: float = 5.0, leader_blind: str | None = None,
+                  floor_unlinked: bool = False) -> list[Problem]:
     """Every problem in a room, worst first.
 
     `reading` is the one sensor, or the list of them; an empty list is a room
     with no sensor, which is a problem unless it `follows` another room.
     `paused` is what an open window stops ("heating", "cooling"), or None.
+    `leader_blind` names the followed room while it has no reading;
+    `floor_unlinked` is a floor room while Underfloor heating is not linked.
     """
+    extra = []
+    if floor_unlinked:
+        extra.append(Problem(
+            "floor_unlinked", "warning",
+            "Heated by Underfloor heating, but Underfloor heating is not linked — no loop opens",
+            "Link Underfloor heating on its page, or take the floor out of this room's heat sources."))
     if isinstance(reading, list):
-        if not reading:
+        if not reading and follows and leader_blind:
+            sensor = [Problem(
+                "follow_blind", "warning", f"{leader_blind} has no reading — this room is warmed 10 min in every hour",
+                f"This room heats when {leader_blind} calls for heat, and {leader_blind} cannot tell how warm it is. "
+                "Until it can, this room's heating runs 10 min in every hour so nothing can freeze.")]
+        elif not reading:
             sensor = [] if follows else [p for p in (_sensor(None, now),) if p]
         elif len(reading) == 1:
             sensor = [p for p in (_sensor(reading[0], now, stale),) if p]
@@ -202,5 +216,5 @@ def room_problems(reading: Reading | list[Reading] | None, devices: list[Device]
     else:
         sensor = [p for p in (_sensor(reading, now, stale),) if p]
     window = _window(windows or [], window_delay, now, paused, frost)
-    out = sensor + [p for p in (*(_device(d, now) for d in devices), window) if p]
+    out = sensor + extra + [p for p in (*(_device(d, now) for d in devices), window) if p]
     return sorted(out + humidity, key=lambda p: _RANK[p.severity])
