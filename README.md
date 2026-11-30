@@ -95,6 +95,15 @@ off; the entry itself is created by the integration and comes back if deleted.
 away from the air conditioners' exhaust. One in October afternoon sun reads
 40 °C, which drags the average up and holds the heating off on a cold day.
 
+## Rooms are Home Assistant areas
+
+Each room covers one or more Home Assistant areas (Settings → Areas); an area
+belongs to one room only. Adding a room starts with its areas: the name and the
+sensors placed in them are filled in. The room's device is placed in its first
+area. Underfloor heating uses the same areas: a loop that heats an area is
+decided by the room that covers it. Existing rooms get a suggested area, saved
+only when you confirm it.
+
 ## More than one sensor, windows, and the air conditioner as a boost
 
 - **Several temperature sensors:** the room uses their average. A sensor that
