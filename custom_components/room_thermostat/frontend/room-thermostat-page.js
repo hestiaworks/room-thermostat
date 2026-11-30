@@ -2693,14 +2693,17 @@ class RoomThermostatPage extends HTMLElement {
     return this._hx;
   }
 
-  /** A custom range as timestamps: from the start of the first day to the end of the last. */
+  /** A custom range as timestamps: from the start of the first day to the end of the last.
+   * The end is the last day's midnight even when that is still to come — the server stops at now.
+   * Stopping at Date.now() here made the question different at every render, so its answer,
+   * filed under the question it was asked with, was never the one the screen looked for. */
   _customRange() {
     const v = this._hv();
     const a = new Date(`${v.from}T00:00`);
     const b = new Date(`${v.to}T00:00`);
     if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
     b.setDate(b.getDate() + 1);
-    return b > a ? { start: a.getTime() / 1000, end: Math.min(b.getTime(), Date.now()) / 1000 } : null;
+    return b > a ? { start: a.getTime() / 1000, end: b.getTime() / 1000 } : null;
   }
 
   /** The question House · History asks, or null when the custom days make no sense. */
@@ -2716,53 +2719,52 @@ class RoomThermostatPage extends HTMLElement {
     return msg;
   }
 
-  async _loadHouseHistory() {
-    const msg = this._hhMsg();
-    if (!msg) { this._render(); return; }
-    const key = JSON.stringify(msg);
-    if (this._hh?.key === key || this._hhLoading === key) return;
-    this._hhLoading = key;
+  /**
+   * Ask the server once per question and keep every answer under the question it answers.
+   * One slot per screen lost answers: a range picked and picked back while the first answer
+   * was on its way found the old answer already there and asked nothing, and the late answer
+   * then took the slot — the screen waited for an answer that had been thrown away.
+   * Opening the screen or picking a range always asks again; until the new answer comes, the
+   * one already there for that question is shown rather than "Reading…".
+   */
+  async _ask(slot, key, msg) {
+    const box = ((this._asked ||= {})[slot] ||= { answers: new Map(), pending: new Set() });
+    const had = box.answers.get(key);
+    if (box.pending.has(key)) return;
+    box.pending.add(key);
     try {
       const data = await this._hass.callWS(msg);
-      if (this._hhLoading === key) this._hh = { key, data };
+      box.answers.delete(key);
+      box.answers.set(key, { key, data });
       if (this._error === LOST) this._error = null;
     } catch (err) {
-      if (this._hhLoading === key) this._hh = { key, error: errText(err) };
+      if (!had || had.error) box.answers.set(key, { key, error: errText(err) });
       if (errText(err) === LOST) this._error = LOST;
     }
-    if (this._hhLoading === key) this._hhLoading = null;
+    box.pending.delete(key);
+    while (box.answers.size > 8) box.answers.delete(box.answers.keys().next().value);
     this._render();
   }
 
-  async _loadRoomHistory(roomId) {
+  /** The answer to a question, if it has come. */
+  _answer(slot, key) {
+    return this._asked?.[slot]?.answers.get(key) || null;
+  }
+
+  _loadHouseHistory() {
+    const msg = this._hhMsg();
+    if (!msg) { this._render(); return; }
+    this._ask("house", JSON.stringify(msg), msg);
+  }
+
+  _loadRoomHistory(roomId) {
     const span = this._hv().rspan;
-    const key = `${roomId}|${span}`;
-    if (this._rh?.key === key || this._rhLoading === key) return;
-    this._rhLoading = key;
-    try {
-      const data = await this._hass.callWS({ type: "room_thermostat/room_history", room_id: roomId, span });
-      if (this._rhLoading === key) this._rh = { key, data };
-    } catch (err) {
-      if (this._rhLoading === key) this._rh = { key, error: errText(err) };
-      if (errText(err) === LOST) this._error = LOST;
-    }
-    if (this._rhLoading === key) this._rhLoading = null;
-    this._render();
+    this._ask("room", `${roomId}|${span}`, { type: "room_thermostat/room_history", room_id: roomId, span });
   }
 
-  async _loadWeather() {
+  _loadWeather() {
     const span = this._hv().wspan;
-    if (this._wx?.span === span || this._wxLoading === span) return;
-    this._wxLoading = span;
-    try {
-      const data = await this._hass.callWS({ type: "room_thermostat/weather", span });
-      if (this._wxLoading === span) this._wx = { span, data };
-    } catch (err) {
-      if (this._wxLoading === span) this._wx = { span, error: errText(err) };
-      if (errText(err) === LOST) this._error = LOST;
-    }
-    if (this._wxLoading === span) this._wxLoading = null;
-    this._render();
+    this._ask("weather", span, { type: "room_thermostat/weather", span });
   }
 
   _hxClick(act, v) {
@@ -2891,7 +2893,8 @@ class RoomThermostatPage extends HTMLElement {
   _compareOptions() {
     const v = this._hv();
     const word = { "24h": ["Previous 24 h", "Same day last year"], "7d": ["Previous 7 days", "Same week last year"], "30d": ["Previous 30 days", "Same 30 days last year"], custom: ["The days before", "Same days last year"] }[v.span];
-    const data = this._hh?.data;
+    const msg = this._hhMsg();
+    const data = msg ? this._answer("house", JSON.stringify(msg))?.data : null;
     if (!data) return [["previous", word[0]], ["last_year", word[1]]];
     const len = data.end - data.start;
     return [["previous", `${word[0]} · ${RoomThermostatPage._period(data.start - len, data.start)}`],
@@ -2902,7 +2905,7 @@ class RoomThermostatPage extends HTMLElement {
     const toolbar = this._historyToolbar();
     const msg = this._hhMsg();
     if (!msg) return `<main>${toolbar}<div class="band"><div class="empty">Pick a first day on or before the last day.</div></div></main>`;
-    const hh = this._hh?.key === JSON.stringify(msg) ? this._hh : null;
+    const hh = this._answer("house", JSON.stringify(msg));
     if (!hh) return `<main>${toolbar}<div class="empty">Reading the history…</div></main>`;
     if (hh.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(hh.error)}</div></div></main>`;
     const data = hh.data;
@@ -2970,7 +2973,7 @@ class RoomThermostatPage extends HTMLElement {
     const room = this._room(this._s.route.id);
     if (!room) return `<main>${this._missing()}</main>`;
     const v = this._hv();
-    const rh = this._rh?.key === `${room.id}|${v.rspan}` ? this._rh : null;
+    const rh = this._answer("room", `${room.id}|${v.rspan}`);
     const period = rh?.data ? RoomThermostatPage._period(rh.data.start, rh.data.end) : "";
     const toolbar = `<div class="toolbar"><div class="seg" role="group" aria-label="Range">${[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"]].map(([k, label]) =>
       `<button class="${v.rspan === k ? "on" : ""}" aria-pressed="${v.rspan === k}" data-act="hx-rspan" data-v="${k}">${label}</button>`).join("")}</div><span class="spacer"></span><span class="small">${esc(period)}</span></div>`;
@@ -3086,7 +3089,7 @@ class RoomThermostatPage extends HTMLElement {
   weatherTab() {
     const v = this._hv();
     const toolbar = this._houseToolbar();
-    const wx = this._wx?.span === v.wspan ? this._wx : null;
+    const wx = this._answer("weather", v.wspan);
     if (!wx) return `<main>${toolbar}<div class="empty">Reading the weather…</div></main>`;
     if (wx.error) return `<main>${toolbar}<div class="band"><div class="empty">${esc(wx.error)}</div></div></main>`;
     const data = wx.data;

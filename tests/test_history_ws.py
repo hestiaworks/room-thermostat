@@ -175,6 +175,28 @@ async def test_room_history_has_the_lines_the_figures_and_a_humid_spell(hass, fr
 
 
 @pytest.mark.recorder
+@pytest.mark.parametrize("span", ["24h", "7d"])
+async def test_the_outside_line_holds_a_weather_entitys_temperature_until_it_changes(hass, freezer, span):
+    """A weather entity reports its temperature once or twice an hour, and over
+    more than two days it has no statistics at all. The outside line is what it
+    said, held until it said something else — from its first reading six hours
+    ago to now, without gaps — on Room · History and House · History alike."""
+    room_id = await _record(hass, freezer)
+    held = int(6 * H / ({"24h": 86400, "7d": 604800}[span] / {"24h": 96, "7d": 168}[span]))
+    for msg in ({"type": "room_thermostat/room_history", "room_id": room_id},
+                {"type": "room_thermostat/house_history"}):
+        conn = await _ask(hass, span=span, **msg)
+        assert conn.error is None, conn.error
+        outdoor = conn.result["outdoor"]
+        known = [v for v in outdoor if v is not None]
+        assert len(known) >= held - 1, (msg["type"], len(known), held)
+        assert set(known) == {2.0}
+        # One stretch: nothing missing between the first reading and now.
+        first = next(i for i, v in enumerate(outdoor) if v is not None)
+        assert all(v is not None for v in outdoor[first:]), msg["type"]
+
+
+@pytest.mark.recorder
 async def test_an_unknown_room_has_no_history(hass):
     await _house(hass)
     conn = await _ask(hass, type="room_thermostat/room_history", room_id="nope", span="24h")

@@ -62,6 +62,23 @@ def _merge(primary: list, fallback: list) -> list:
     return [p if p is not None else f for p, f in zip(primary, fallback)]
 
 
+def _outdoor_line(outdoor: str | None, states: dict[str, list], series: dict[str, list],
+                  start: float, end: float, count: int) -> list[float | None]:
+    """The outside temperature across a window, from the source House · Weather reads.
+
+    A weather entity says its temperature in an attribute once or twice an
+    hour and has no long-term statistics, so a plain mean of the readings in
+    each bucket leaves most of a day empty and anything past two days blank.
+    What it said holds until it says something else; the statistics of an
+    outdoor sensor fill whatever the recorder's exact states no longer cover.
+    """
+    if not outdoor:
+        return [None] * count
+    held = history.step_bucket(
+        [(t, weather_sample(t, outdoor, s, a).temp) for t, s, a in states.get(outdoor, [])], start, end, count)
+    return _merge(held, history.bucket(series.get(outdoor, []), start, end, count))
+
+
 def _spans(flags: list[bool], start: float, end: float) -> list[list[float]]:
     """Runs of true buckets as [from, to] timestamps."""
     width = (end - start) / max(1, len(flags))
@@ -158,6 +175,7 @@ async def ws_house_history(hass, connection, msg) -> None:
     src = sources(hass, store)
     wanted = [src["outdoor"], *[r["sensor"] for r in src["rooms"].values()]]
     series = await history.async_series(hass, [w for w in wanted if w], start, end)
+    outdoor_states = await history.async_states(hass, [src["outdoor"]], start, end) if src["outdoor"] else {}
 
     def _bucket(entity_id):
         return history.bucket(series.get(entity_id or "", []), start, end, count)
@@ -170,7 +188,7 @@ async def ws_house_history(hass, connection, msg) -> None:
                    **(await async_table(hass, store, c_start, c_end))}
     connection.send_result(msg["id"], {
         "start": start, "end": end, "buckets": count,
-        "outdoor": _bucket(src["outdoor"]),
+        "outdoor": _outdoor_line(src["outdoor"], outdoor_states, series, start, end, count),
         "rooms": [{"id": room_id, "name": room["name"], "points": _bucket(room["sensor"])}
                   for room_id, room in src["rooms"].items()],
         "table": await async_table(hass, store, start, end),
@@ -280,7 +298,7 @@ async def ws_room_history(hass, connection, msg) -> None:
         "start": start, "end": end, "buckets": count,
         "temp": temp, "target": target,
         "humidity": _bucket(series.get(room.humidity_sensor or "", [])) if room.humidity_sensor else None,
-        "outdoor": _bucket(series.get(src["outdoor"] or "", [])),
+        "outdoor": _outdoor_line(src["outdoor"], states, series, start, end, count),
         "heating": _spans(heating, start, end),
         "lanes": lanes,
         "figures": figures,
