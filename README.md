@@ -176,6 +176,16 @@ attention, and its `problems` attribute lists everything the page shows:
 | A heater or the air conditioner is unavailable for 5 min | warning |
 | Humidity above 70 % or below 35 % for 3 h or more in the last 24 h | information only (the sensor stays off) |
 
+## Linking the boiler and underfloor heating
+
+Room Thermostat links to Boiler (eBUS) and Underfloor heating from either
+page; House · Linked modules shows each one, what goes each way, the last
+request and both versions. `room_thermostat.link` and `unlink` refuse a
+non-admin user, and so do the services Room Thermostat calls on the other
+modules (`ebus_boiler.request_heat`, `cancel_heat`,
+`underfloor_heating.set_room_demand`): a script, Node-RED flow or AppDaemon app
+that calls them must run as an admin user or from an automation.
+
 ## Licence
 
 MIT.

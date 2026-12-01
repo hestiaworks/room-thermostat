@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import SIGNAL_FLOOR
 from .store import RoomStore
@@ -38,6 +39,7 @@ class FloorLink:
         self._unsubs: list = []
         # Rooms whose failure has been logged: once each, until one gets through again.
         self._warned: set[str] = set()
+        self.ok_at: float | None = None  # when Underfloor heating last took a demand: Linked modules shows it
 
     @property
     def linked(self) -> bool:
@@ -64,7 +66,12 @@ class FloorLink:
             return False
         # Heard again: the next failure is news and is logged.
         self._warned.discard(room_id)
+        self.ok_at = dt_util.utcnow().timestamp()
         return True
+
+    def asking(self) -> int:
+        """How many floor rooms want heat now."""
+        return sum(1 for payload in self._latest.values() if payload and payload.get("demand"))
 
     async def _send(self, room_id: str) -> None:
         payload = self._latest.get(room_id)

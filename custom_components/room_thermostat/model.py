@@ -160,7 +160,12 @@ class House:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> House:
-        return cls(**_known(cls, data))
+        known = _known(cls, data)
+        for field in ("boiler_link", "ufh_link"):
+            # A link is its entry id and version; anything else an earlier build stored is dropped.
+            if isinstance(known.get(field), dict):
+                known[field] = {k: v for k, v in known[field].items() if k in ("entry_id", "version")}
+        return cls(**known)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

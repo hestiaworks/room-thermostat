@@ -359,9 +359,9 @@ def test_the_balance_point_suggestion_only_drafts_the_change(source: str):
 
 
 def test_the_house_has_history_season_and_weather_and_a_room_has_a_history(source: str):
-    assert '[["history", "History"], ["season", "Season"], ["weather", "Weather"]]' in source
+    assert '[["history", "History"], ["season", "Season"], ["weather", "Weather"], ["links", "Linked modules"]]' in source
     assert '[["now", "Now"], ["history", "History"], ["settings", "Settings"]]' in source
-    assert '["history", "weather"].includes(b)' in source
+    assert '["history", "weather", "links"].includes(b)' in source
     assert '["settings", "history"].includes(c)' in source
 
 

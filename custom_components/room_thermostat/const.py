@@ -110,8 +110,14 @@ SIGNAL_OUTDOOR_AVERAGE = "room_thermostat_outdoor_average"
 
 # --- the page ------------------------------------------------------------
 
+# House · Linked modules. Below FLOW_FROM nothing flows between the two (Update needed): every
+# Boiler takes request_heat, every Underfloor heating set_room_demand. A linked module older than
+# NEWER still works, and the row says what updating it adds.
+FLOW_FROM = {"ebus_boiler": "0.1.0", "underfloor_heating": "0.1.0"}
+NEWER = {"ebus_boiler": ("0.1.17", "the forecast’s minimum flow")}
+
 PAGE_COMPONENT = "room-thermostat-page"
 PAGE_URL_PATH = "room-thermostat"
 # Keep the query string in step with the manifest version: a browser serves
 # the cached page until it changes, so a drift ships code nobody loads.
-PAGE_MODULE_URL = "/room_thermostat/frontend/room-thermostat-page.js?v=0.24.4"
+PAGE_MODULE_URL = "/room_thermostat/frontend/room-thermostat-page.js?v=0.24.5"

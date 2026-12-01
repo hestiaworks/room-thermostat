@@ -189,6 +189,8 @@ async def ws_house(hass, connection, msg) -> None:
     except ValueError as err:
         connection.send_error(msg["id"], "not_configured", str(err))
         return
+    # Links are made by the Link buttons (link_services.py), never written by the page.
+    msg["house"] = {k: v for k, v in msg["house"].items() if k not in ("boiler_link", "ufh_link")}
     # Judged as it will be saved, like a room: the page may send one field.
     setting_away = "mode" in msg["house"] or "away_until" in msg["house"]
     refusal = house_refusal({**store.house.to_dict(), **msg["house"]},
@@ -348,7 +350,71 @@ async def ws_areas(hass, connection, msg) -> None:
     connection.send_result(msg["id"], {"areas": result, "suggestions": suggestions})
 
 
+@websocket_api.require_admin
+@websocket_api.async_response
+@websocket_api.websocket_command({vol.Required("type"): "room_thermostat/links"})
+async def ws_links(hass, connection, msg) -> None:
+    """House · Linked modules: each other module's state, versions and what went to it."""
+    from homeassistant.loader import async_get_integration
+
+    from .const import FLOW_FROM, NEWER
+    from .link_services import LINKABLE
+    from .linked_modules import peer
+
+    try:
+        store = _store(hass)
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_configured", str(err))
+        return
+    data = hass.data[DOMAIN]
+    boiler, floor, forecast = data.get("boiler_link"), data.get("floor_link"), data.get("forecast")
+    facts = {
+        # Everything Room Thermostat asks the boiler for, the forecast included (the boiler's page counts the same).
+        "ebus_boiler": {"at": boiler.ok_at if boiler else None,
+                        "count": (boiler.asking() if boiler else 0) + (1 if forecast and forecast.asking else 0)},
+        "underfloor_heating": {"at": floor.ok_at if floor else None, "count": floor.asking() if floor else 0},
+    }
+    modules = []
+    for domain, field in LINKABLE.items():
+        row = await peer(hass, domain, bool(getattr(store.house, field)), flow_min=FLOW_FROM[domain],
+                         newer=NEWER.get(domain))
+        row["facts"] = facts[domain]
+        modules.append(row)
+    version = str((await async_get_integration(hass, DOMAIN)).version)
+    connection.send_result(msg["id"], {"self": DOMAIN, "version": version, "modules": modules})
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
+@websocket_api.websocket_command({vol.Required("type"): "room_thermostat/links/unlink", vol.Required("domain"): str})
+async def ws_links_unlink(hass, connection, msg) -> None:
+    """Unlink from this page: the other module forgets this one, then this one forgets it."""
+    from .link_services import LINKABLE
+
+    domain = msg["domain"]
+    field = LINKABLE.get(domain)
+    if field is None:
+        connection.send_error(msg["id"], "unknown_module", f"Room Thermostat does not link to {domain}")
+        return
+    try:
+        store = _store(hass)
+    except ValueError as err:
+        connection.send_error(msg["id"], "not_configured", str(err))
+        return
+    if hass.services.has_service(domain, "unlink"):
+        try:
+            await hass.services.async_call(domain, "unlink", {"domain": DOMAIN}, blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 - its own words, shown in the row
+            # Forgetting the link here while the other module keeps it would leave the two
+            # disagreeing; the link stays until the other module has let go.
+            connection.send_error(msg["id"], "refused", f"{domain} did not unlink: {err}")
+            return
+    await store.async_update_house({field: None})
+    connection.send_result(msg["id"], {"unlinked": domain})
+
+
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_list, ws_create, ws_update, ws_delete, ws_house, ws_history, ws_areas):
+    for command in (ws_list, ws_create, ws_update, ws_delete, ws_house, ws_history, ws_areas, ws_links,
+                    ws_links_unlink):
         websocket_api.async_register_command(hass, command)

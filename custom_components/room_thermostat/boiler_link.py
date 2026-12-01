@@ -13,12 +13,14 @@ import logging
 from datetime import timedelta
 from typing import Literal
 
+import voluptuous as vol
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry, ConfigEntryChange
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SIGNAL_DEMAND
 from .model import Room
@@ -53,6 +55,10 @@ class BoilerLink:
         self._asked: dict[str, str] = {}
         self._unsubs = []
         self._warned = False
+        # Sources whose cancel the boiler has not taken yet: tried again every 60 s until it does,
+        # or until the source asks again.
+        self._cancels: set[str] = set()
+        self.ok_at: float | None = None  # when the boiler last took a request: Linked modules shows it
 
     @property
     def linked(self) -> bool:
@@ -111,24 +117,39 @@ class BoilerLink:
             return f"{target - now:.1f} °C below target"
         return "wants heat"
 
-    async def _call(self, service: str, data: dict) -> None:
+    async def _call(self, service: str, data: dict) -> bool:
+        """True once the boiler has it."""
         try:
             await self.hass.services.async_call(BOILER, service, data, blocking=True)
-        except HomeAssistantError as err:
+        except (HomeAssistantError, vol.Invalid) as err:
             if not self._warned:
                 self._warned = True
                 _LOGGER.warning("Room Thermostat could not ask the boiler for heat: %s", err)
-            return
+            return False
         # Heard again: the next failure is news and is logged.
         self._warned = False
+        if service == "request_heat":
+            self.ok_at = dt_util.utcnow().timestamp()
+        return True
+
+    async def _cancel(self, source: str) -> None:
+        if await self._call("cancel_heat", {"source": source}):
+            self._cancels.discard(source)
+        else:
+            self._cancels.add(source)
+
+    def asking(self) -> int:
+        """How many rooms want heat from the boiler now."""
+        return sum(1 for demand in self._demand.values() if demand)
 
     async def _request(self, room: Room) -> None:
         kind = self._kind(room)
         source = self._source(room)
         old = self._asked.get(room.id)
         if old and old != source:
-            await self._call("cancel_heat", {"source": old})
+            await self._cancel(old)
         self._asked[room.id] = source
+        self._cancels.discard(source)  # asked again: its old cancel no longer matters
         await self._call("request_heat", {
             "source": source, "kind": kind,
             "label": room.name + (" floor" if kind == "floor" else ""), "reason": self._reason(room),
@@ -145,11 +166,14 @@ class BoilerLink:
             self.hass.async_create_task(self._request(room))
         elif was:
             source = self._asked.pop(room_id, None) or self._source(room)
-            self.hass.async_create_task(self._call("cancel_heat", {"source": source}))
+            self.hass.async_create_task(self._cancel(source))
 
     async def _renew(self, _now=None) -> None:
         if not self.linked:
+            self._cancels.clear()  # unlinking dropped every request at the boiler
             return
+        for source in list(self._cancels):
+            await self._cancel(source)
         for room_id, demand in self._demand.items():
             room = self.store.room(room_id)
             if demand and room is not None:

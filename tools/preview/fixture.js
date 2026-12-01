@@ -617,7 +617,43 @@ function areasAnswer() {
 }
 
 // What a save sends back, so the page is answered as Home Assistant would.
+// Linked modules: window.PREVIEW_LINKS picks what the section shows — "all" (default), "none" (the
+// second module not linked), "missing" (the second not installed), "update" (the first too old), "newer" (the first linked, with what updating it adds).
+// Link and Unlink are recorded in window.PREVIEW_LINK_CALLS and change what the next load shows;
+// window.PREVIEW_UNLINK_FAILS makes Unlink fail as when the other module refuses.
+const linksPreview = (self, version, others, linkTypes, unlinkType) => {
+  const unlinked = new Set();
+  const linked = new Set();
+  const calls = (window.PREVIEW_LINK_CALLS = []);
+  const out = {
+    [`${self}/links`]: () => {
+      const mode = window.PREVIEW_LINKS || "all";
+      return { self, version, modules: others.map(([domain, ver, needs, facts], i) => {
+        let state = mode === "none" && i === 1 ? "none" : mode === "missing" && i === 1 ? "missing" : mode === "update" && i === 0 ? "update" : "linked";
+        if (unlinked.has(domain)) state = "none";
+        if (linked.has(domain)) state = "linked";
+        return { domain, state, version: state === "missing" ? null : state === "update" ? "0.1.9" : ver,
+          needs: state === "update" ? "0.1.12" : null,
+          newer: mode === "newer" && i === 0 ? { version: "9.9.0", what: "something new" } : null,
+          facts: { ...facts, at: typeof facts.at === "number" ? Date.now() / 1000 - facts.at : null } };
+      }) };
+    },
+    [unlinkType]: (msg) => {
+      calls.push(["unlink", msg.domain]);
+      if (window.PREVIEW_UNLINK_FAILS) throw { code: "refused", message: `${msg.domain} did not unlink: busy` };
+      unlinked.add(msg.domain); linked.delete(msg.domain); return { unlinked: msg.domain }; },
+  };
+  for (const [type, domainOf] of linkTypes) {
+    out[type] = (msg) => { const d = domainOf(msg); calls.push(["link", d]); linked.add(d); unlinked.delete(d); return { linked: d }; };
+  }
+  return out;
+};
+const LINKS = linksPreview("room_thermostat", "0.24.5", [["ebus_boiler", "0.1.21", "0.1.0", { at: 12, count: 3 }],
+  ["underfloor_heating", "0.5.3", "0.1.0", { at: 8, count: 4 }]],
+  [["ebus_boiler/link", () => "ebus_boiler"], ["underfloor_heating/link", () => "underfloor_heating"]], "room_thermostat/links/unlink");
+
 const answer = (message) => {
+  if (LINKS[message.type]) return LINKS[message.type](message);
   if (message.type === "room_thermostat/areas") return areasAnswer();
   if (message.type === "room_thermostat/rooms/list") return { rooms: ROOMS, house: HOUSE };
   if (message.type === "room_thermostat/history") return history(message.span);

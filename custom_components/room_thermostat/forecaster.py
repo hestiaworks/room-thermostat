@@ -433,6 +433,7 @@ class Forecaster:
                 await self.hass.services.async_call("ebus_boiler", "request_heat",
                                                     {**data, "flow": to_flow}, blocking=True)
                 self._warned = False
+                self._heard()
                 return
             except HomeAssistantError as err:
                 self._warn(err)
@@ -445,7 +446,18 @@ class Forecaster:
                 self._takes_flow = False
                 _LOGGER.warning("The boiler does not take a minimum flow; update Boiler (eBUS) to 0.1.17 or later. "
                                 "The forecast asks it for heat without one")
-        await self._call("request_heat", data)
+        if await self._call("request_heat", data):
+            self._heard()
+
+    def _heard(self) -> None:
+        """The boiler took the forecast's request: House · Linked modules counts it with the rooms'."""
+        link = self.hass.data.get(DOMAIN, {}).get("boiler_link")
+        if link is not None:
+            link.ok_at = dt_util.utcnow().timestamp()
+
+    @property
+    def asking(self) -> bool:
+        return self._asking
 
     def _warn(self, err: Exception) -> None:
         if not self._warned:
