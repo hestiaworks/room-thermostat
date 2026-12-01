@@ -281,6 +281,37 @@ async def test_a_room_with_no_sensor_heats_when_the_room_it_follows_calls(hass):
     assert hass.states.get("binary_sensor.hall_problem").attributes["problems"] == []
 
 
+async def test_a_follower_heated_only_by_its_air_conditioner_heats_to_its_rooms_target(hass):
+    """0.24.2: the follow branch drives the unit's heat, to the followed room's target."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    hass.states.async_set("sensor.living", "18.0")
+    hass.states.async_set("switch.living", "off")
+    hass.states.async_set("climate.hall_ac", "off", {"hvac_modes": ["off", "heat", "cool"]})
+    switches(hass)
+    await hub(hass)
+    lead = await room(hass, "Living", temperature_sensor="sensor.living", heaters=["switch.living"])
+    await room(hass, "Hall", cooler="climate.hall_ac", follow=lead.id)
+    # Heat is offered: the unit heats it, with the room it follows.
+    assert "heat" in attrs(hass, "climate.hall")["hvac_modes"]
+    # After setup: the climate integration's own services would otherwise take these names back.
+    set_mode = async_mock_service(hass, "climate", "set_hvac_mode")
+    set_temp = async_mock_service(hass, "climate", "set_temperature")
+    from homeassistant.components.climate import HVACMode
+
+    entity_of(hass, "climate.hall")._mode = HVACMode.HEAT
+    living = entity_of(hass, "climate.living")
+    living._mode = HVACMode.HEAT
+    living._target = 21.5
+    await living._apply()
+    await hass.async_block_till_done()
+    await entity_of(hass, "climate.hall")._apply()
+    await hass.async_block_till_done()
+    assert any(c.data.get("entity_id") == "climate.hall_ac" and c.data.get("hvac_mode") == "heat" for c in set_mode)
+    assert any(c.data.get("entity_id") == "climate.hall_ac" and c.data.get("temperature") == 21.5 for c in set_temp)
+    assert attrs(hass, "climate.hall")["hvac_action"] == "heating"
+
+
 # --- the boiler ----------------------------------------------------------------
 
 

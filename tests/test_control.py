@@ -1142,3 +1142,74 @@ def test_the_radiators_own_demand_is_told_apart_from_the_floors():
     assert (both.radiator_demand, both.heat_demand) == (True, True)
     floor_only = decide(room, read(18.0, window_open_since=0.0), heat(), idle(), now=1000.0)
     assert (floor_only.radiator_demand, floor_only.heat_demand) == (False, True)
+
+
+# --- 0.24.2: a follower heated by its air conditioner; warm-through and an open window ---
+
+
+def ac_only(**overrides) -> RoomConfig:
+    return config(**{"has_heater": False, "has_cooler": True, **overrides})
+
+
+def test_a_follower_heated_only_by_its_air_conditioner_heats_with_its_room():
+    calling = decide(ac_only(), read(None, follow_call=True, follow_target=21.5), heat(), idle(), now=1000.0)
+    assert calling.cooler == CoolerCommand(hvac_mode="heat", target=21.5)
+    assert calling.hvac_action == "heating"
+    assert calling.heat_call is True
+    on = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=True, cooler_changed_at=0.0)
+    stopped = decide(ac_only(), read(None, follow_call=False, follow_target=21.5), heat(), on, now=5000.0)
+    assert stopped.cooler == CoolerCommand(hvac_mode="off", target=None)
+
+
+def test_a_follower_with_ac_heat_allowed_heats_with_the_unit_too():
+    room = config(has_cooler=True, allow_ac_heat=True)
+    d = decide(room, read(None, follow_call=True, follow_target=20.0), heat(), idle(), now=1000.0)
+    assert d.heaters_on is True
+    assert d.cooler == CoolerCommand(hvac_mode="heat", target=20.0)
+    # Without allow_ac_heat, beside radiators, the unit stays out of it.
+    d = decide(config(has_cooler=True), read(None, follow_call=True, follow_target=20.0), heat(), idle(), now=1000.0)
+    assert d.cooler == CoolerCommand(hvac_mode="off", target=None)
+
+
+def test_a_follower_unit_keeps_its_minimum_run_and_its_window_pause():
+    on = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=True, cooler_changed_at=900.0)
+    held = decide(ac_only(), read(None, follow_call=False, follow_target=21.0), heat(), on, now=1000.0)
+    assert held.cooler.hvac_mode == "heat"
+    paused = decide(ac_only(window_delay=60.0), read(None, follow_call=True, follow_target=21.0, window_open_since=0.0),
+                    heat(), idle(), now=1000.0)
+    assert paused.cooler == CoolerCommand(hvac_mode="off", target=None)
+
+
+def test_a_follower_unit_heats_for_frost_but_never_in_cool_dry_or_fan():
+    off = Request(hvac_mode="off", target=None, target_low=None, target_high=None)
+    frost = decide(ac_only(), read(None, follow_call=True, follow_frost=True, follow_target=None), off, idle(), now=1000.0)
+    assert frost.cooler.hvac_mode == "heat"
+    assert decide(ac_only(), read(None, follow_call=True), off, idle(), now=1000.0).cooler.hvac_mode == "off"
+    cool = Request(hvac_mode="cool", target=24.0, target_low=None, target_high=None)
+    assert decide(ac_only(), read(None, follow_call=True), cool, idle(), now=1000.0).cooler.hvac_mode == "off"
+    dry = Request(hvac_mode="dry", target=None, target_low=None, target_high=None)
+    assert decide(ac_only(), read(None, follow_call=True), dry, idle(), now=1000.0).cooler.hvac_mode == "dry"
+
+
+def test_a_blind_room_with_a_window_open_past_its_delay_pauses_its_warm_through():
+    long_off = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=False, cooler_changed_at=0.0)
+    d = decide(config(window_delay=60.0), read(None, window_open_since=3000.0), heat(), long_off, now=4000.0)
+    assert d.heaters_on is False
+    assert d.window_paused is True
+    # It comes back to look when the two hours are up.
+    assert d.retry_after is not None and d.retry_after <= 3000.0 + 7200.0 - 4000.0
+    # Inside the delay, the warm-through runs.
+    assert decide(config(window_delay=600.0), read(None, window_open_since=3800.0), heat(), long_off, now=4000.0).heaters_on is True
+
+
+def test_a_window_forgotten_open_for_two_hours_no_longer_stops_the_warm_through():
+    long_off = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=False, cooler_changed_at=0.0)
+    d = decide(config(window_delay=60.0), read(None, window_open_since=1000.0), heat(), long_off, now=1000.0 + 7201.0)
+    assert d.heaters_on is True
+
+
+def test_an_open_window_leaves_a_blind_floor_room_warming_through():
+    """The floor is never paused here: Underfloor heating applies its own window delay."""
+    room = config(has_heater=False, has_floor=True, window_delay=60.0)
+    long_off = LoopState(heaters_on=False, heaters_changed_at=0.0, cooler_on=False, cooler_changed_at=0.0)
+    assert decide(room, read(None, window_open_since=3000.0), heat(), long_off, now=4000.0).floor_on is True

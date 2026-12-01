@@ -162,9 +162,10 @@ def sensor_readings(hass: HomeAssistant, entity_ids: list[str], stale_s: float,
     return out
 
 
-def leader_call(hass: HomeAssistant, leader: str) -> tuple[bool, bool] | None:
-    """(calls for heat, frost-protecting) of a followed room, or None while it
-    gives nothing to follow: gone, not yet started, or with no reading itself."""
+def leader_call(hass: HomeAssistant, leader: str) -> tuple[bool, bool, float | None] | None:
+    """(calls for heat, frost-protecting, effective target) of a followed room, or
+    None while it gives nothing to follow: gone, not yet started, or with no
+    reading itself."""
     data = hass.data.get(DOMAIN, {})
     store = data.get("store")
     if store is None or store.room(leader) is None:
@@ -172,7 +173,7 @@ def leader_call(hass: HomeAssistant, leader: str) -> tuple[bool, bool] | None:
     call = data.get("calls", {}).get(leader)
     if call is None or not call[2]:
         return None
-    return call[0], call[1]
+    return call[0], call[1], (call[3] if len(call) > 3 else None)
 
 
 def average(readings: list[dict[str, Any]]) -> float | None:
@@ -311,7 +312,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
     def hvac_modes(self) -> list[HVACMode]:
         modes = [HVACMode.OFF]
         heats = bool(self._heaters) or self._room.floor
-        if heats or (self._cooler and self._room.allow_ac_heat):
+        # A follower with only an air conditioner heats with it, with the room it follows.
+        if heats or (self._cooler and (self._room.allow_ac_heat or self._room.follow)):
             modes.append(HVACMode.HEAT)
         if self._cooler:
             modes += [HVACMode.COOL, HVACMode.DRY, HVACMode.FAN_ONLY]
@@ -694,6 +696,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 window_open_since=self._window_since(),
                 follow_call=(call[0] if call else None),
                 follow_frost=bool(call and call[1]),
+                follow_target=(call[2] if call else None),
             ),
             control.Request(
                 hvac_mode=hvac_mode,
@@ -736,7 +739,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
         # The rooms that follow this one obey its call.
         calls = self.hass.data[DOMAIN].setdefault("calls", {})
-        call = (decision.heat_call, decision.frost_active, reading is not None)
+        call = (decision.heat_call, decision.frost_active, reading is not None, self._effective_target)
         if calls.get(self._room_id) != call:
             calls[self._room_id] = call
             async_dispatcher_send(self.hass, SIGNAL_CALL, self._room_id)

@@ -162,6 +162,8 @@ class Readings:
     # heat, and whether it is protecting itself from frost. None: not following.
     follow_call: bool | None = None
     follow_frost: bool = False
+    # The followed room's effective target, which a follower's air conditioner heats to.
+    follow_target: float | None = None
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,13 @@ def _corrected_target(target: float, readings: Readings, config: RoomConfig) -> 
     offset = readings.room_temperature - readings.cooler_temperature
     offset = max(-MAX_OFFSET, min(MAX_OFFSET, offset))
     return target - offset
+
+
+# A blind room's warm-through pauses for an open window as heating does, but
+# frost protection needs a reading and a blind room has none: nothing else would
+# heat it. So the pause lasts at most this long. A window forgotten open must not
+# leave a room with no thermometer unheated indefinitely in winter.
+BLIND_WINDOW_LIMIT = 2 * 3600.0
 
 
 def _warm_through(on: bool, changed_at: float, now: float, config: RoomConfig) -> bool:
@@ -419,6 +428,23 @@ def decide(
             floor_on = floor_switch(wants)
         if mode in ("dry", "fan_only") and config.has_cooler:
             cooler = CoolerCommand(hvac_mode=mode, target=None)
+        elif mode != "cool" and config.has_cooler and (config.allow_ac_heat or not has_heat):
+            # The unit heats with the followed room: its heater when nothing else
+            # heats this room, beside radiators or a floor only when allowed. It
+            # heats to that room's target, or (frost) just clear of frost.
+            if window_paused and not readings.follow_frost:
+                cooler_on = False
+            else:
+                cooler_on, held = _switch(
+                    wants, state.cooler_on, state.cooler_changed_at, now,
+                    config.cool_min_on, config.cool_min_off,
+                )
+                holds.append(held)
+            frost_target = config.frost_temperature + config.frost_recovery
+            ac_target = readings.follow_target if readings.follow_target is not None and mode != "off" else frost_target
+            cooler = (CoolerCommand(hvac_mode="heat", target=ac_target) if cooler_on
+                      else CoolerCommand(hvac_mode="off", target=None))
+            boosting = cooler_on and has_heat
 
     elif mode in ("dry", "fan_only") and config.has_cooler:
         cooler = CoolerCommand(hvac_mode=mode, target=None)
@@ -507,7 +533,12 @@ def decide(
         else:
             warm = _warm_through(state.floor_on, state.floor_changed_at, now, config)
         if config.has_heater:
-            heaters_on = warm
+            # An open window pauses the radiators, as in normal heating, for up to
+            # BLIND_WINDOW_LIMIT; the floor is left to Underfloor heating's own delay.
+            blind_pause = window_paused and now - since < BLIND_WINDOW_LIMIT
+            if blind_pause:
+                holds.append(since + BLIND_WINDOW_LIMIT - now)
+            heaters_on = warm and not blind_pause
         if config.has_floor:
             floor_on = warm
 
