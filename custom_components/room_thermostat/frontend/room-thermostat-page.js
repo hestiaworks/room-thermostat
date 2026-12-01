@@ -62,6 +62,7 @@ min-height:100%;background:var(--canvas);color:var(--ink);font:400 14px/1.5 Barl
 .mark{width:8px;height:8px;background:var(--accent);flex:none}
 .appname{font:700 15px/1 Barlow}
 .crumb{display:flex;align-items:center;gap:10px;min-width:0}
+.back{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin-left:-6px;border:1px solid var(--line);border-radius:2px;background:transparent;color:var(--ink);font:500 20px/1 Barlow,sans-serif;cursor:pointer;flex:none}.back:hover{border-color:var(--muted)}
 .crumb a{font:400 13px/1 Barlow;color:var(--accent-ink);text-decoration:none;cursor:pointer;white-space:nowrap}
 .crumb a:hover{text-decoration:underline}
 .crumb .sep{font:400 13px/1 Barlow;color:var(--disabled)}
@@ -2779,10 +2780,12 @@ class RoomThermostatPage extends HTMLElement {
     const save = (r.view === "room" && r.tab === "settings" && this._draft && !adding) || (r.view === "house" && r.tab === "season" && this._draft);
     const right = save ? this._saveBar() : r.view === "rooms" && this._rooms ? `<button class="btn sm" data-act="add-room">Add room</button>` : "";
     const name = r.view === "room" ? (r.id === "new" ? "New room" : this._room(r.id)?.name || "Room") : "";
-    const left = r.view === "room" && !adding
-      ? `<div class="crumb"><a href="#rooms" data-act="go" data-v="#rooms">Rooms</a><span class="sep">/</span><span class="appname">${esc(name)}</span></div>`
+    const left = r.view === "room"
+      ? `<button class="back" data-act="go" data-v="#rooms" aria-label="Back to rooms">‹</button><div class="crumb"><a href="#rooms" data-act="go" data-v="#rooms">Rooms</a><span class="sep">/</span><span class="appname">${esc(name)}</span></div>`
       : `<div class="appname">Room Thermostat</div>`;
-    return `<div class="appbar"><span class="mark"></span>${left}<span class="small hide-sm">${esc(this.seasonWord())}</span><span class="spacer"></span>${right}</div>`;
+    // On a room's own pages the back button takes the mark's place.
+    const mark = r.view === "room" ? "" : `<span class="mark"></span>`;
+    return `<div class="appbar">${mark}${left}<span class="small hide-sm">${esc(this.seasonWord())}</span><span class="spacer"></span>${right}</div>`;
   }
 
   _tabs() {
@@ -3697,7 +3700,7 @@ class RoomThermostatPage extends HTMLElement {
       const wfrom = new Date(to.getTime() - 26 * 86400000);
       const tz = this._hass?.config?.time_zone;
       const day = (d) => isoDayIn(d, tz);
-      this._hx = { span: "7d", compare: true, cmp: "previous", from: day(from), to: day(to),
+      this._hx = { span: "7d", compare: false, cmp: "previous", from: day(from), to: day(to),
         rspan: "24h", rcompare: false, rcmp: "previous", rfrom: day(from), rto: day(to),
         wspan: "30d", wfrom: day(wfrom), wto: day(to) };
     }
