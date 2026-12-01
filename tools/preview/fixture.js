@@ -380,8 +380,15 @@ const MEANS = { "living-room": 21.4, bedroom: 19.8, office: 22.1, hall: 18.6, ut
 const roomWave = (mean, i, count, days, k) =>
   mean === null ? null : mean - 0.9 * Math.cos((i / count) * days * 2 * Math.PI + k) + Math.sin(i * (0.7 + k * 0.13)) * 0.12;
 
+/** The comparison's window, as the server works it out: the period before, 364 days back, or the one picked (0.24.3). */
+const cmpWindow = (message, start, end) => ({
+  kind: message.compare,
+  start: message.compare === "custom" ? message.compare_start : message.compare === "last_year" ? start - 364 * 86400 : start - (end - start),
+  end: message.compare === "custom" ? message.compare_end : message.compare === "last_year" ? end - 364 * 86400 : start,
+});
+
 function houseHistory(message) {
-  const end = message.span === "custom" ? message.end : Date.now() / 1000;
+  const end = message.span === "custom" ? Math.min(message.end, Date.now() / 1000) : Date.now() / 1000;
   const start = message.span === "custom" ? message.start : end - SECONDS[message.span];
   const count = COUNT[message.span] || 120;
   const days = (end - start) / 86400;
@@ -403,8 +410,7 @@ function houseHistory(message) {
     rooms,
     table: { source: "states", rooms: figures(0, 1) },
     compare: message.compare ? {
-      kind: message.compare, start: start - (end - start) * (message.compare === "last_year" ? 0 : 1) - (message.compare === "last_year" ? 364 * 86400 : 0),
-      end: message.compare === "last_year" ? end - 364 * 86400 : start,
+      ...cmpWindow(message, start, end),
       // 0.23: the earlier period's lines, drawn faint under this one.
       outdoor: Array.from({ length: count }, (_, i) => 5.4 - 4 * Math.cos((i / count) * days * 2 * Math.PI + 0.6)),
       series: Object.fromEntries(rooms.map((room, k) => [room.id, room.points.map((p, i) => (p === null ? null : p - 0.5 + Math.sin(i * 0.31 + k) * 0.6))])),
@@ -458,7 +464,7 @@ function roomHistory(message) {
     humidity_notes: room.id === "living-room" ? [] : room.humidity_sensor ? [{ kind: "wet", from: end - 20 * 3600, to: end - 16.7 * 3600 }] : [],
     // 0.23: the earlier period, its lines and its figures.
     compare: message.compare ? {
-      kind: message.compare, start: message.compare === "last_year" ? start - 364 * 86400 : start - (end - start), end: message.compare === "last_year" ? end - 364 * 86400 : start,
+      ...cmpWindow(message, start, end),
       temp: temp.map((t, i) => (t === null ? null : t - 0.4 + Math.sin(i * 0.33) * 0.45)),
       outdoor: Array.from({ length: count }, (_, i) => 5.4 - 4 * Math.cos((i / count) * days * 2 * Math.PI)),
       figures: { cold: temp[coldI] - 0.6, warm: temp[warmI] + 0.4, ran: ran * 1.1, source: "days" },

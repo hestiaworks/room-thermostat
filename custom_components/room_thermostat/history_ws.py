@@ -76,6 +76,29 @@ _CUSTOM = {
     vol.Optional("end"): vol.Coerce(float),
 }
 
+_COMPARE = {
+    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year", "custom"])),
+    vol.Optional("compare_start"): vol.Coerce(float),
+    vol.Optional("compare_end"): vol.Coerce(float),
+}
+
+
+def _compare_window(connection, msg, start: float, end: float, now: float) -> tuple[float, float] | None:
+    """The earlier window a comparison covers: the period before, the same weeks last year, or one
+    picked (an hour or more, within the last 400 days, ended by now). None, with the refusal sent,
+    when a picked one is not one."""
+    if msg["compare"] != "custom":
+        shift = (end - start) if msg["compare"] == "previous" else YEAR_S
+        return start - shift, end - shift
+    c_start, c_end = msg.get("compare_start"), msg.get("compare_end")
+    if c_start is None or c_end is None or c_end > now + 60 or c_end - c_start < 3600:
+        connection.send_error(msg["id"], "invalid:compare_start", "Pick a comparison of an hour or more that has happened.")
+        return None
+    if c_start < now - KEEP_DAYS * 86400:
+        connection.send_error(msg["id"], "invalid:compare_start", f"Pick a comparison within the last {KEEP_DAYS} days.")
+        return None
+    return c_start, c_end
+
 
 def _merge(primary: list, fallback: list) -> list:
     return [p if p is not None else f for p, f in zip(primary, fallback)]
@@ -167,9 +190,8 @@ async def async_table(hass: HomeAssistant, store, start: float, end: float) -> d
 @websocket_api.websocket_command({
     vol.Required("type"): "room_thermostat/house_history",
     vol.Required("span"): vol.In([*SPANS, "custom"]),
-    vol.Optional("start"): vol.Coerce(float),
-    vol.Optional("end"): vol.Coerce(float),
-    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year"])),
+    **_CUSTOM,
+    **_COMPARE,
 })
 async def ws_house_history(hass, connection, msg) -> None:
     """All rooms on one chart with the outside under it, and the per-room table — with a comparison."""
@@ -188,6 +210,9 @@ async def ws_house_history(hass, connection, msg) -> None:
         end = now
         start = end - SPANS[msg["span"]]
     count = BUCKETS.get(msg["span"]) or _buckets_for(end - start)
+    c_window = _compare_window(connection, msg, start, end, now) if msg.get("compare") else None
+    if msg.get("compare") and c_window is None:
+        return
     src = sources(hass, store)
     wanted = [src["outdoor"], *[r["sensor"] for r in src["rooms"].values()]]
     series = await history.async_series(hass, [w for w in wanted if w], start, end)
@@ -197,9 +222,8 @@ async def ws_house_history(hass, connection, msg) -> None:
         return history.bucket(series.get(entity_id or "", []), start, end, count)
 
     compare = None
-    if msg.get("compare"):
-        shift = (end - start) if msg["compare"] == "previous" else YEAR_S
-        c_start, c_end = start - shift, end - shift
+    if c_window:
+        c_start, c_end = c_window
         # The earlier period's lines, on as many buckets as this one's, for the faint lines and "was" values.
         c_series = await history.async_series(hass, [w for w in wanted if w], c_start, c_end)
         c_states = await history.async_states(hass, [src["outdoor"]], c_start, c_end) if src["outdoor"] else {}
@@ -225,7 +249,7 @@ async def ws_house_history(hass, connection, msg) -> None:
     vol.Required("room_id"): str,
     vol.Required("span"): vol.In([*SPANS, "custom"]),
     **_CUSTOM,
-    vol.Optional("compare"): vol.Any(None, vol.In(["previous", "last_year"])),
+    **_COMPARE,
 })
 async def ws_room_history(hass, connection, msg) -> None:
     """One room: temperature, target, humidity, when each heat source ran, and how the room heats and cools.
@@ -252,13 +276,15 @@ async def ws_room_history(hass, connection, msg) -> None:
         end = now
         start = end - SPANS[msg["span"]]
     count = BUCKETS.get(msg["span"]) or _buckets_for(end - start)
+    c_window = _compare_window(connection, msg, start, end, now) if msg.get("compare") else None
+    if msg.get("compare") and c_window is None:
+        return
     src = sources(hass, store)
     lines = await _room_lines(hass, store, room, src, start, end, count, rates=True)
     compare = None
-    if msg.get("compare"):
-        shift = (end - start) if msg["compare"] == "previous" else YEAR_S
-        before = await _room_lines(hass, store, room, src, start - shift, end - shift, count, rates=False)
-        compare = {"kind": msg["compare"], "start": start - shift, "end": end - shift,
+    if c_window:
+        before = await _room_lines(hass, store, room, src, *c_window, count, rates=False)
+        compare = {"kind": msg["compare"], "start": c_window[0], "end": c_window[1],
                    **{k: before[k] for k in ("temp", "target", "humidity", "outdoor", "heating", "figures", "ac_ran")}}
     connection.send_result(msg["id"], {"start": start, "end": end, "buckets": count, **lines, "compare": compare})
 

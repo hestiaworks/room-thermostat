@@ -358,3 +358,37 @@ async def test_house_history_compare_has_the_earlier_periods_lines(hass, freezer
     # No comparison asked: none sent.
     conn = await _ask(hass, type="room_thermostat/house_history", span="24h")
     assert conn.result["compare"] is None
+
+
+# ---- 0.24.3: the Period picker kit's Custom range comparison ------------------------------------------
+
+
+@pytest.mark.recorder
+async def test_room_and_house_history_compare_with_a_window_picked(hass, freezer):
+    room_id = await _record(hass, freezer)
+    now = dt_util.utcnow().timestamp()
+    cs, ce = now - 7 * H, now - 3.5 * H
+    conn = await _ask(hass, type="room_thermostat/room_history", room_id=room_id, span="custom",
+                      start=now - 3.5 * H, end=now, compare="custom", compare_start=cs, compare_end=ce)
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert (compare["kind"], compare["start"], compare["end"]) == ("custom", cs, ce)
+    assert len(compare["temp"]) == conn.result["buckets"]
+    assert (compare["figures"]["cold"], compare["figures"]["warm"]) == (19.0, 21.5)
+    conn = await _ask(hass, type="room_thermostat/house_history", span="24h", compare="custom",
+                      compare_start=cs, compare_end=ce)
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert (compare["kind"], compare["start"], compare["end"]) == ("custom", cs, ce)
+    assert len(compare["series"][room_id]) == conn.result["buckets"] == len(compare["outdoor"])
+
+
+async def test_a_custom_comparison_must_be_a_window_it_can_draw(hass):
+    room_id = await _house(hass)
+    now = dt_util.utcnow().timestamp()
+    for extra in ({}, {"compare_start": now - 3 * H}, {"compare_start": now - H, "compare_end": now - 2 * H},
+                  {"compare_start": now - 1800, "compare_end": now}, {"compare_start": now - 401 * 86400, "compare_end": now - 400 * 86400 + H}):
+        for kind in ("room_history", "house_history"):
+            msg = {"room_id": room_id} if kind == "room_history" else {}
+            conn = await _ask(hass, type=f"room_thermostat/{kind}", span="24h", compare="custom", **msg, **extra)
+            assert conn.error and conn.error["code"] == "invalid:compare_start", (kind, extra)

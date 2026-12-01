@@ -365,11 +365,17 @@ def test_the_house_has_history_season_and_weather_and_a_room_has_a_history(sourc
     assert '["settings", "history"].includes(c)' in source
 
 
-def test_the_house_history_ranges_and_comparison_are_the_canvas(source: str):
-    assert '[["24h", "24 h"], ["7d", "7 d"], ["30d", "30 d"], ["custom", "Custom"]]' in source
-    assert "Compare with" in source
-    assert 'this._dd("hx-cmp"' in source and "disabled: !v.compare" in source
-    assert '"Same week last year"' in source
+def test_the_house_history_ranges_and_comparison_are_the_period_picker(source: str):
+    """0.24.3: one period picker on every chart page, the Boiler's: presets, a calendar, ‹ ›, and Compare with."""
+    cfg = between(source, "  _pkCfg(key) {", "  _sel(key) {")
+    assert '["h24", "today", "yesterday", "last7", "last30", "month", "lastmonth", "custom"], initial: "last7"' in cfg
+    assert 'const compare = ["previous", "lastyear", "custom", "none"]' in cfg and "yearDays: 364" in cfg
+    picker = between(source, "// Period picker kit — ", "end of the Period picker kit")
+    for words in ('"Compare with"', '"Same period last year"', '"Custom range"', '"Nothing"', 'data-act="pp-step"'):
+        assert words in picker, words
+    # Compare is off until a comparison is picked.
+    assert 'cmp: { kind: "none" }' in picker
+    assert 'this._pk.bar("house", this._pkCfg("house"))' in source
 
 
 def test_each_screen_asks_its_own_command(source: str):
@@ -435,6 +441,19 @@ def test_the_chart_kit_is_one_self_contained_block(source: str):
     assert "${STYLES}${CK_STYLES}" in source
 
 
+def test_the_period_picker_kit_is_one_self_contained_block(source: str):
+    """0.24.3: copied whole between the Boiler, Room Thermostat and Underfloor heating pages."""
+    block = between(source, "// Period picker kit — ", "// ===================================================== end of the Period picker kit")
+    assert "const PK_STYLES = `" in block and "class PeriodKit {" in block
+    for page_thing in ("this._hass", "this._s.", "this._root", "RoomThermostatPage", "HX_", "dayLabel(", "hhmm(", "isoDayIn(", "zonedEpoch("):
+        assert page_thing not in block, page_thing
+    assert re.search(r"[^.a-zA-Z_]esc\(", block.replace("static esc(", "")) is None
+    assert "${STYLES}${CK_STYLES}${PK_STYLES}" in source
+    # Its clicks are its own: pp-, not the entity list's pk-open / pk-pick / pk-clear.
+    assert 'data-act="pk-' not in block
+    assert 'if (act.startsWith("pp-")) { this._pk.click(act, v); return; }' in source
+
+
 def test_every_chart_is_drawn_by_the_kit(source: str):
     for key in ('this._ck.html("house"', 'this._ck.html("room"', 'this._ck.html("wx"', 'this._ck.html("fc"'):
         assert key in source, key
@@ -457,9 +476,9 @@ def test_what_a_chart_shows_survives_a_redraw(source: str):
     assert "this._ck = new ChartKit(" in constructor
     block = kit(source)
     assert "this.st[key] ||= { span: null, off: 0, at: null, hidden: new Set() }" in block
-    # A new range resets the view, never a reading.
-    hx = between(source, "  _hxClick(act, v) {", "  _hxDd(key, value) {")
-    assert 'this._ck.reset("house")' in hx and 'this._ck.reset("room")' in hx and 'this._ck.reset("wx")' in hx
+    # A new range resets the view, never a reading: each picker resets its own chart (house, room, wx).
+    cfg = between(source, "  _pkCfg(key) {", "  _sel(key) {")
+    assert "onChange: () => { this._ck.reset(key); reload(); }" in cfg
 
 
 def test_a_drag_is_not_a_tap(source: str):
@@ -477,12 +496,17 @@ def test_comparisons_draw_faint_lines_and_was_values(source: str):
 
 
 def test_room_history_and_weather_ask_for_custom_ranges(source: str):
-    rh = between(source, "  _rhMsg(roomId) {", "  /** The question House · Weather asks. */")
-    assert 'v.rspan === "custom"' in rh and "msg.compare = v.rcmp" in rh
-    wx = between(source, "  _wxMsg() {", "  /**\n   * Ask the server once")
-    assert 'v.wspan === "custom"' in wx
-    assert '[["7d", "7 d"], ["30d", "30 d"], ["90d", "90 d"], ["custom", "Custom"]]' in source
-    assert "_customRange(v.rfrom, v.rto)" in rh
+    rh = between(source, "  _rhMsg(roomId) {", "  /** The question House · Weather asks")
+    assert "this._range(sel)" in rh and "this._cmpQ(sel)" in rh
+    rng = between(source, "  _range(sel) {", "  /** The comparison")
+    assert 'return { span: "24h" }' in rng and 'return { span: "custom", start: sel.start, end: sel.end }' in rng
+    cq = between(source, "  _cmpQ(sel) {", "  /** Why a range")
+    assert 'compare: "last_year"' in cq and 'compare: "custom", compare_start: c.start' in cq
+    wx = between(source, "  _wxMsg() {", "  /** What the faint lines are")
+    assert 'span: "custom", start: sel.start, end: sel.end' in wx
+    cfg = between(source, "  _pkCfg(key) {", "  _sel(key) {")
+    assert '["last7", "last30", "last90", "month", "lastmonth", "custom"], initial: "last30", compare: []' in cfg
+    assert '["h24", "d3", "today", "yesterday", "last7", "month", "lastmonth", "custom"], initial: "h24"' in cfg
 
 
 def test_room_history_shows_outside_on_its_chart_rather_than_its_own(source: str):
