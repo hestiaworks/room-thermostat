@@ -392,3 +392,88 @@ async def test_a_custom_comparison_must_be_a_window_it_can_draw(hass):
             msg = {"room_id": room_id} if kind == "room_history" else {}
             conn = await _ask(hass, type=f"room_thermostat/{kind}", span="24h", compare="custom", **msg, **extra)
             assert conn.error and conn.error["code"] == "invalid:compare_start", (kind, extra)
+
+
+# ---- 0.24.4: House · Weather compares with another period, day for day -------------------------------
+
+
+def _kept(hass, day, out=None, wind=None, cloud=None, ran=6.0):
+    """A day as the day log keeps it; out, wind and cloud left None as a statistics day has them."""
+    log = hass.data[DOMAIN]["days"]
+    log._days[day.isoformat()] = {
+        "date": day.isoformat(), "source": "statistics" if out is None else "states",
+        "out": out, "out_min": None if out is None else out - 2, "out_max": None if out is None else out + 2,
+        "wind": wind, "gust": None, "cloud": cloud,
+        "rooms": {"bed": {"ran": ran, "cooled": 0.0, "mean": 20.5, "cold": 19.0, "warm": 21.0}},
+    }
+
+
+@pytest.mark.recorder
+async def test_weather_compares_with_the_period_before_day_for_day(hass):
+    from custom_components.room_thermostat.days import bounds
+
+    await _house(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    today = dt_util.now().date()
+    _kept(hass, today - timedelta(days=13), out=3.0, wind=8.0, cloud=20)
+    _kept(hass, today - timedelta(days=12))  # a statistics day: no outside, wind or cloud
+    conn = await _ask(hass, type="room_thermostat/weather", span="7d", compare="previous")
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert compare["kind"] == "previous"
+    assert (compare["start"], compare["end"]) == (bounds(today - timedelta(days=13))[0], bounds(today - timedelta(days=7))[1])
+    days = compare["days"]
+    assert len(days) == len(conn.result["days"]) == 7
+    assert days[0]["date"] == (today - timedelta(days=13)).isoformat()
+    assert (days[0]["out"], days[0]["wind"], days[0]["cloud"], days[0]["heat"]) == (3.0, 8.0, 20, 6.0)
+    assert (days[1]["out"], days[1]["wind"], days[1]["cloud"]) == (None, None, None)
+    assert days[1]["heat"] == 6.0 and days[1]["inside"] == 20.5
+    # No data: null, not an empty day.
+    assert days[2:] == [None] * 5
+    # What the weather did then, from those days; two are not enough to say.
+    assert compare["effects"]["per_degree"] is None and compare["effects"]["heating_days"] == 1
+    # The first day anything was kept, for "Same period last year" to be greyed before it.
+    assert conn.result["first_day"] <= (today - timedelta(days=13)).isoformat()
+    # No comparison asked: none sent.
+    conn = await _ask(hass, type="room_thermostat/weather", span="7d")
+    assert conn.result["compare"] is None
+
+
+@pytest.mark.recorder
+async def test_weather_compares_with_last_year_and_with_a_range_picked(hass):
+    from custom_components.room_thermostat.days import bounds
+
+    await _house(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    today = dt_util.now().date()
+    first = today - timedelta(days=6)
+    _kept(hass, first - timedelta(days=364), out=-2.0, wind=3.0, cloud=95)
+    conn = await _ask(hass, type="room_thermostat/weather", span="7d", compare="last_year")
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert compare["kind"] == "last_year"
+    assert compare["start"] == bounds(first - timedelta(days=364))[0]
+    assert compare["days"][0]["out"] == -2.0 and compare["days"][1:] == [None] * 6
+
+    # Two days picked: they sit under the first two of the seven; the rest have nothing.
+    a = today - timedelta(days=30)
+    _kept(hass, a, out=1.0)
+    _kept(hass, a + timedelta(days=1), out=2.0)
+    _kept(hass, a + timedelta(days=2), out=9.0)  # after the range picked: not shown
+    cs, ce = bounds(a)[0], bounds(a + timedelta(days=1))[1]
+    conn = await _ask(hass, type="room_thermostat/weather", span="7d", compare="custom", compare_start=cs, compare_end=ce)
+    assert conn.error is None, conn.error
+    compare = conn.result["compare"]
+    assert (compare["kind"], compare["start"], compare["end"]) == ("custom", cs, ce)
+    assert [d and d["out"] for d in compare["days"]] == [1.0, 2.0, None, None, None, None, None]
+
+
+@pytest.mark.recorder
+async def test_weather_refuses_a_comparison_it_cannot_draw(hass):
+    await _house(hass)
+    now = dt_util.utcnow().timestamp()
+    for extra in ({}, {"compare_start": now - 3 * H}, {"compare_start": now - H, "compare_end": now - 2 * H},
+                  {"compare_start": now - 1800, "compare_end": now}, {"compare_start": now - 3 * H, "compare_end": now + 2 * H},
+                  {"compare_start": now - 401 * 86400, "compare_end": now - 400 * 86400 + H}):
+        conn = await _ask(hass, type="room_thermostat/weather", span="7d", compare="custom", **extra)
+        assert conn.error and conn.error["code"] == "invalid:compare_start", extra

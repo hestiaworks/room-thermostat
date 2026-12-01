@@ -412,7 +412,7 @@ def test_a_figure_the_record_cannot_give_says_so_rather_than_a_number(source: st
 
 
 def test_weather_series_can_be_turned_off_and_a_day_read(source: str):
-    chart = between(source, "  _wxChart(data) {", "  _wxStats(data) {")
+    chart = between(source, "  _wxChart(data, cmp) {", "  _wxStats(data, cmp) {")
     for series in ('id: "out"', 'id: "heat"', 'id: "ins"'):
         assert series in chart
     assert "unit: 86400" in chart  # the window moves and zooms by whole days
@@ -503,9 +503,11 @@ def test_room_history_and_weather_ask_for_custom_ranges(source: str):
     cq = between(source, "  _cmpQ(sel) {", "  /** Why a range")
     assert 'compare: "last_year"' in cq and 'compare: "custom", compare_start: c.start' in cq
     wx = between(source, "  _wxMsg() {", "  /** What the faint lines are")
-    assert 'span: "custom", start: sel.start, end: sel.end' in wx
+    assert 'span: "custom", start: sel.start, end: sel.end, ...this._cmpQ(sel)' in wx
     cfg = between(source, "  _pkCfg(key) {", "  _sel(key) {")
-    assert '["last7", "last30", "last90", "month", "lastmonth", "custom"], initial: "last30", compare: []' in cfg
+    # 0.24.4: Weather compares too, last year as 364 days back, and not before the first day the log has.
+    assert '["last7", "last30", "last90", "month", "lastmonth", "custom"], initial: "last30", compare, yearDays: 364' in cfg
+    assert "first: this._wxFirst" in cfg
     assert '["h24", "d3", "today", "yesterday", "last7", "month", "lastmonth", "custom"], initial: "h24"' in cfg
 
 
@@ -566,3 +568,23 @@ def test_forecast_settings_are_commands_with_refusals_at_the_part(source: str):
     fs = between(source, "  async _fcSet(patch) {", "  _hxClick(act, v) {")
     assert 'code.startsWith("invalid:")' in fs and "this._fcErr" in fs
     assert "this._draft" not in fs
+
+
+# --- 0.24.4: House · Weather compares day for day ----------------------------------------------------
+
+
+def test_weather_draws_the_earlier_period_faint_and_says_what_it_was(source: str):
+    tab = between(source, "  weatherTab() {", "  _wxControls() {")
+    assert "data.first_day" in tab and "this._wxFirst" in tab
+    assert "faint: ${esc(RoomThermostatPage._cmpWords(sel, cmpOf(data)))}" in tab
+    chart = between(source, "  _wxChart(data, cmp) {", "  _wxStats(data, cmp) {")
+    # Day for day: the earlier day under each of this period's.
+    assert "cmp.days?.[i]" in chart
+    # A faint outside band and line, faint heating bars beside each day, a faint inside line.
+    assert 'lineOf("out", sc.y, WC)' in chart and "bandOf(WC)" in chart
+    assert 'barsOf(WC[i], x, true)' in chart and 'fill-opacity=".35"' in chart
+    assert 'lineOf("inside", iy, WC)' in chart
+    # "was" in the readout; a field the earlier day did not record says so.
+    assert '"not recorded"' in chart and "was = ${dayLabel(cmpDate(" in chart
+    stats = between(source, "  _wxStats(data, cmp) {", "  _wxRooms(data) {")
+    assert 'class="small wx-was">was ${esc(s.was)}' in stats and 's.was = w[i] || "—"' in stats

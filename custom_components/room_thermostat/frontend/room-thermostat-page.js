@@ -315,6 +315,7 @@ button.save-state.bad{border:0;background:none;padding:0;color:var(--danger);tex
 .lg.off{opacity:.55;text-decoration:line-through}
 .lg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .wx-n{margin-top:auto;opacity:.85}
+.wx-was{font-variant-numeric:tabular-nums}
 .rk{display:grid;grid-template-columns:170px minmax(0,1fr) 210px;align-items:center;gap:6px 12px;min-height:34px}
 .rk-l{font:600 13px/1.2 Barlow;min-width:0}
 .rk-v{font:400 14px/1.2 Barlow;white-space:nowrap}
@@ -4176,7 +4177,9 @@ class RoomThermostatPage extends HTMLElement {
     // The recorder's day log keeps 400 days; the server refuses anything older.
     const base = { first: PeriodKit.addDays(this._pk.today(), -399), onChange: () => { this._ck.reset(key); reload(); } };
     const compare = ["previous", "lastyear", "custom", "none"];
-    if (key === "wx") return { ...base, presets: ["last7", "last30", "last90", "month", "lastmonth", "custom"], initial: "last30", compare: [] };
+    // Weather: whole days, compared day for day; last year is off before the first day the log has.
+    if (key === "wx") return { ...base, ...(this._wxFirst && this._wxFirst > base.first ? { first: this._wxFirst } : {}),
+      presets: ["last7", "last30", "last90", "month", "lastmonth", "custom"], initial: "last30", compare, yearDays: 364 };
     if (key === "room") return { ...base, presets: ["h24", "d3", "today", "yesterday", "last7", "month", "lastmonth", "custom"], initial: "h24", compare, yearDays: 364 };
     return { ...base, presets: ["h24", "today", "yesterday", "last7", "last30", "month", "lastmonth", "custom"], initial: "last7", compare, yearDays: 364 };
   }
@@ -4222,7 +4225,7 @@ class RoomThermostatPage extends HTMLElement {
   _wxMsg() {
     const sel = this._sel("wx");
     if (Math.min(sel.end, Date.now() / 1000) - sel.start < 3600) return null;
-    return { type: "room_thermostat/weather", span: "custom", start: sel.start, end: sel.end };
+    return { type: "room_thermostat/weather", span: "custom", start: sel.start, end: sel.end, ...this._cmpQ(sel) };
   }
 
   /** What the faint lines are: "Previous period · 3–9 Nov", or the days picked. */
@@ -4628,15 +4631,20 @@ class RoomThermostatPage extends HTMLElement {
     const msg = this._wxMsg();
     const wx = msg ? this._answer("weather", JSON.stringify(msg)) : null;
     const controls = this._wxControls();
-    const head = (data) => `<div class="sl">Weather and heating <span class="est">· ${esc(data?.days?.length ? RoomThermostatPage._period(dayT(data.days[0].date, 0), dayT(data.days[data.days.length - 1].date, 24)) : sel.label)}</span></div>`;
+    const cmpOf = (data) => (sel.cmp.kind !== "none" && data?.compare ? data.compare : null);
+    const head = (data) => `<div class="sl">Weather and heating <span class="est">· ${esc(data?.days?.length ? RoomThermostatPage._period(dayT(data.days[0].date, 0), dayT(data.days[data.days.length - 1].date, 24)) : sel.label)}</span>${
+      cmpOf(data) ? `<span class="est">faint: ${esc(RoomThermostatPage._cmpWords(sel, cmpOf(data)))}</span>` : ""}</div>`;
     const waiting = (text) => `<section>${head(null)}<div class="band"><div class="chart"><div class="ck-top"><span class="small"></span><div class="ck-ctl">${controls}</div></div></div><div class="empty">${esc(text)}</div></div></section>`;
     const forecast = this._forecastSection(wx?.data);
     if (!msg) return `<main>${toolbar}${waiting(this._rangeWhy())}${forecast}</main>`;
     if (!wx) return `<main>${toolbar}${waiting("Reading the weather…")}${forecast}</main>`;
     if (wx.error) return `<main>${toolbar}${waiting(wx.error)}${forecast}</main>`;
     const data = wx.data;
+    // The first day the log has: "Same period last year" is off before it, as on Underfloor heating.
+    if (data.first_day && data.first_day !== this._wxFirst) { this._wxFirst = data.first_day; requestAnimationFrame(() => this._render()); }
     if (!data.days?.length) return `<main>${toolbar}${waiting("Nothing recorded over this range yet.")}${forecast}</main>`;
-    return `<main>${toolbar}<section>${head(data)}<div class="band">${this._wxChart(data)}</div></section>${this._wxStats(data)}${this._wxRooms(data)}${forecast}</main>`;
+    const cmp = cmpOf(data);
+    return `<main>${toolbar}<section>${head(data)}<div class="band">${this._wxChart(data, cmp)}</div></section>${this._wxStats(data, cmp)}${this._wxRooms(data)}${forecast}</main>`;
   }
 
   _wxControls() {
@@ -4654,8 +4662,14 @@ class RoomThermostatPage extends HTMLElement {
     return { label, text };
   }
 
-  _wxChart(data) {
+  _wxChart(data, cmp) {
     const D = data.days.map((d) => ({ ...d, t: dayT(d.date, 12) }));
+    // The earlier period, day for day under this one: C[i] is the day drawn under D[i], or null.
+    const C = cmp ? D.map((d, i) => (cmp.days?.[i] ? { ...cmp.days[i], t: d.t } : null)) : null;
+    const cAt = (d) => (C ? C[D.indexOf(d)] ?? null : undefined);
+    // The earlier day drawn under D[i], as a date, whether or not anything was recorded on it.
+    const c0 = cmp ? new Date(cmp.start * 1000 + 12 * 3600 * 1000) : null;
+    const cmpDate = (i) => new Date(c0.getFullYear(), c0.getMonth(), c0.getDate() + i, 12);
     const start = dayT(D[0].date, 0), end = dayT(D[D.length - 1].date, 24);
     const f1 = (x) => (typeof x === "number" ? num1(x) : "—");
     const roomName = Object.fromEntries((this._rooms || []).map((r) => [r.id, r.name]));
@@ -4683,15 +4697,20 @@ class RoomThermostatPage extends HTMLElement {
         const c = pick(t, w);
         const hid = w.hidden;
         const top = Object.entries(c.rooms || {}).filter(([, x]) => typeof x === "number" && x > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+        // "was": the same field on the earlier day; one it did not record reads "not recorded".
+        const p = cAt(c);
+        const was = (fmt, key) => (p === undefined ? null : !p || typeof p[key] !== "number" ? "not recorded" : fmt(p));
+        const outW = (d) => `${f1(d.out)} °C`;
         const vals = !c.known ? [] : [
-          ...(hid.has("out") ? [] : [{ k: "Outside", v: typeof c.out === "number" ? `${f1(c.out)} °C (${f1(c.out_min)} to ${f1(c.out_max)})` : "not recorded", swc: "sw", sw: "background:var(--c-floor)" }]),
-          { k: "Wind", v: typeof c.wind === "number" ? `${c.wind.toFixed(0)} m/s${typeof c.gust === "number" ? `, gusts ${c.gust.toFixed(0)}` : ""}` : "not recorded" },
-          { k: "Cloud", v: typeof c.cloud === "number" ? `${Math.round(c.cloud)} %${c.cloud < 30 ? " · sunny" : ""}` : "not recorded" },
-          ...(hid.has("heat") ? [] : [{ k: "Heating", v: typeof c.heat === "number" ? `${c.heat.toFixed(1)} h` : "—", swc: "sw box", sw: "background:var(--c-rad)" }]),
-          ...(c.cool > 0 && !hid.has("heat") ? [{ k: "Cooling", v: `${c.cool.toFixed(1)} h`, swc: "sw box", sw: "background:var(--c-ac)" }] : []),
-          ...(hid.has("ins") ? [] : [{ k: "Inside", v: typeof c.inside === "number" ? `${c.inside.toFixed(1)} °C` : "—", swc: "sw", sw: "background:var(--accent)" }]),
+          ...(hid.has("out") ? [] : [{ k: "Outside", v: typeof c.out === "number" ? `${f1(c.out)} °C (${f1(c.out_min)} to ${f1(c.out_max)})` : "not recorded", was: was(outW, "out"), swc: "sw", sw: "background:var(--c-floor)" }]),
+          { k: "Wind", v: typeof c.wind === "number" ? `${c.wind.toFixed(0)} m/s${typeof c.gust === "number" ? `, gusts ${c.gust.toFixed(0)}` : ""}` : "not recorded", was: was((d) => `${d.wind.toFixed(0)} m/s`, "wind") },
+          { k: "Cloud", v: typeof c.cloud === "number" ? `${Math.round(c.cloud)} %${c.cloud < 30 ? " · sunny" : ""}` : "not recorded", was: was((d) => `${Math.round(d.cloud)} %`, "cloud") },
+          ...(hid.has("heat") ? [] : [{ k: "Heating", v: typeof c.heat === "number" ? `${c.heat.toFixed(1)} h` : "—", was: was((d) => `${d.heat.toFixed(1)} h`, "heat"), swc: "sw box", sw: "background:var(--c-rad)" }]),
+          ...((c.cool > 0 || p?.cool > 0) && !hid.has("heat") ? [{ k: "Cooling", v: `${(c.cool || 0).toFixed(1)} h`, was: was((d) => `${d.cool.toFixed(1)} h`, "cool"), swc: "sw box", sw: "background:var(--c-ac)" }] : []),
+          ...(hid.has("ins") ? [] : [{ k: "Inside", v: typeof c.inside === "number" ? `${c.inside.toFixed(1)} °C` : "—", was: was((d) => `${d.inside.toFixed(1)} °C`, "inside"), swc: "sw", sw: "background:var(--accent)" }]),
         ];
-        const tail = !c.known ? "Nothing recorded this day." : top.length ? `Most heating: ${top.map(([id, x]) => `${roomName[id] || id} ${x.toFixed(1)} h`).join(" · ")}` : "No heating this day";
+        const whenWas = !C ? "" : `was = ${dayLabel(cmpDate(D.indexOf(c)))}${p ? "" : " · not recorded"}`;
+        const tail = [!c.known ? "Nothing recorded this day." : top.length ? `Most heating: ${top.map(([id, x]) => `${roomName[id] || id} ${x.toFixed(1)} h`).join(" · ")}` : "No heating this day", whenWas].filter(Boolean).join(" · ");
         return { t: c.t, time: `${dayLabel(new Date(c.t * 1000))}${c.today ? " · today so far" : ""}`, vals, tail };
       },
       snaps: (w) => inWin(w).map((d) => d.t),
@@ -4701,10 +4720,13 @@ class RoomThermostatPage extends HTMLElement {
         const W = inWin(w);
         const N = Math.max(1, W.length);
         const cx = w.at;
-        const lineOf = (key, y) => {
+        // The earlier days under the days in view (C is aligned to D, so to W by position).
+        const WC = C ? W.map((d) => C[D.indexOf(d)]) : [];
+        const lineOf = (key, y, list = W) => {
           const parts = [];
           let open = false;
-          for (const d of W) {
+          for (const d of list) {
+            if (!d) { open = false; continue; }
             if (typeof d[key] !== "number") { open = false; continue; }
             parts.push(`${open ? "L" : "M"}${w.x(d.t).toFixed(1)} ${y(d[key]).toFixed(1)}`);
             open = true;
@@ -4714,20 +4736,27 @@ class RoomThermostatPage extends HTMLElement {
         const out = [];
         // Outside
         if (!hid.has("out")) {
-          const mins = W.map((d) => d.out_min).filter((x) => typeof x === "number");
-          const maxs = W.map((d) => d.out_max).filter((x) => typeof x === "number");
+          const mins = [...W, ...WC].map((d) => d?.out_min ?? d?.out).filter((x) => typeof x === "number");
+          const maxs = [...W, ...WC].map((d) => d?.out_max ?? d?.out).filter((x) => typeof x === "number");
           const oLo = mins.length ? Math.floor(Math.min(...mins) / 5) * 5 : -5;
           const oHi = maxs.length ? Math.max(oLo + 5, Math.ceil(Math.max(...maxs) / 5) * 5) : 15;
           const sc = ChartKit.scale(oLo, oHi, 120, oHi - oLo > 20 ? 10 : 5);
-          const band = [];
-          let run = [];
-          W.concat([{}]).forEach((d) => {
-            if (typeof d.out_min === "number" && typeof d.out_max === "number") { run.push(d); return; }
-            if (run.length) {
-              band.push(`${run.map((k, j) => `${j ? "L" : "M"}${w.x(k.t).toFixed(1)} ${sc.y(k.out_max).toFixed(1)}`).join(" ")} ${run.slice().reverse().map((k) => `L${w.x(k.t).toFixed(1)} ${sc.y(k.out_min).toFixed(1)}`).join(" ")} Z`);
-              run = [];
-            }
-          });
+          const bandOf = (list) => {
+            const band = [];
+            let run = [];
+            list.concat([{}]).forEach((d) => {
+              if (d && typeof d.out_min === "number" && typeof d.out_max === "number") { run.push(d); return; }
+              if (run.length) {
+                band.push(`${run.map((k, j) => `${j ? "L" : "M"}${w.x(k.t).toFixed(1)} ${sc.y(k.out_max).toFixed(1)}`).join(" ")} ${run.slice().reverse().map((k) => `L${w.x(k.t).toFixed(1)} ${sc.y(k.out_min).toFixed(1)}`).join(" ")} Z`);
+                run = [];
+              }
+            });
+            return band;
+          };
+          const band = bandOf(W);
+          // The earlier period: a faint band and a thin line under this one's.
+          const faint = C ? bandOf(WC).map((p) => `<path d="${p}" fill="var(--c-floor)" fill-opacity=".07" stroke="var(--c-floor)" stroke-opacity=".25" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></path>`).join("")
+            + `<path d="${lineOf("out", sc.y, WC)}" fill="none" stroke="var(--c-floor)" stroke-opacity=".4" stroke-width="1.25" vector-effect="non-scaling-stroke"></path>` : "";
           const lastOut = [...W].reverse().find((d) => typeof d.out === "number");
           const glyphs = W.length <= 31 ? `<div class="wx-g" aria-hidden="true">${W.map((d) => {
             const sky = typeof d.cloud !== "number" ? "" : d.cloud < 30 ? "wg sun" : d.cloud >= 60 ? "wg cloud" : "";
@@ -4739,21 +4768,24 @@ class RoomThermostatPage extends HTMLElement {
               ${lastOut ? `<div class="ck-rl" style="top:${((sc.y(lastOut.out) / 120) * 100).toFixed(1)}%;color:var(--c-floor)">${f1(lastOut.out)}°</div>` : ""}
               <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">${ChartKit.grid(sc.ticks)}
                 ${oLo < 0 && oHi > 0 ? `<line x1="0" x2="1000" y1="${sc.y(0).toFixed(1)}" y2="${sc.y(0).toFixed(1)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"></line>` : ""}
-                ${band.map((p) => `<path d="${p}" fill="var(--c-floor)" fill-opacity=".16" stroke="none"></path>`).join("")}
+                ${faint}${band.map((p) => `<path d="${p}" fill="var(--c-floor)" fill-opacity=".16" stroke="none"></path>`).join("")}
                 <path d="${lineOf("out", sc.y)}" fill="none" stroke="var(--c-floor)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
               </svg></div>${glyphs}`);
           gk = glyphs ? `<div class="wx-gk small"><span><i class="wg sun"></i>sunny (little cloud)</span><span><i class="wg cloud"></i>cloudy</span><span><i class="wg wind">≋</i>windy</span><span class="ilbl">${esc(src.label)}${this._info("wxSource", src.label, src.text)}</span></div>` : "";
         } else gk = "";
         // Heating, cooling below the line
         if (!hid.has("heat")) {
-          const hasCool = W.some((d) => d.cool > 0);
+          const hasCool = [...W, ...WC].some((d) => d?.cool > 0);
           const HH = 110, CH = hasCool ? 36 : 0, TH = HH + CH;
           const hy = (x) => HH - (Math.min(24, x) / 24) * HH;
-          const bw = Math.max(2, (86400 / w.span) * 1000 * 0.68);
-          const bars = W.map((d) => {
-            const x = (w.x(d.t) - bw / 2).toFixed(1);
-            return (d.heat > 0 ? `<rect x="${x}" y="${hy(d.heat).toFixed(1)}" width="${bw.toFixed(1)}" height="${(HH - hy(d.heat)).toFixed(1)}" fill="${d.t === cx ? "var(--accent)" : "var(--c-rad)"}"></rect>` : "")
-              + (d.cool > 0 ? `<rect x="${x}" y="${HH}" width="${bw.toFixed(1)}" height="${((Math.min(12, d.cool) / 12) * CH).toFixed(1)}" fill="var(--c-ac)"></rect>` : "");
+          // Comparing, each day has two bars side by side: the earlier day's, faint, on the left.
+          const full = Math.max(2, (86400 / w.span) * 1000 * 0.68);
+          const bw = C ? Math.max(1, full / 2) : full;
+          const barsOf = (d, x, faint) => (d.heat > 0 ? `<rect x="${x.toFixed(1)}" y="${hy(d.heat).toFixed(1)}" width="${bw.toFixed(1)}" height="${(HH - hy(d.heat)).toFixed(1)}" fill="${!faint && d.t === cx ? "var(--accent)" : "var(--c-rad)"}"${faint ? ` fill-opacity=".35"` : ""}></rect>` : "")
+            + (d.cool > 0 ? `<rect x="${x.toFixed(1)}" y="${HH}" width="${bw.toFixed(1)}" height="${((Math.min(12, d.cool) / 12) * CH).toFixed(1)}" fill="var(--c-ac)"${faint ? ` fill-opacity=".35"` : ""}></rect>` : "");
+          const bars = W.map((d, i) => {
+            const x = w.x(d.t) - full / 2;
+            return C ? (WC[i] ? barsOf(WC[i], x, true) : "") + barsOf(d, x + bw, false) : barsOf(d, x, false);
           }).join("");
           const ticks = [24, 12, 0].map((v) => ({ v, y: hy(v), top: `${((hy(v) / TH) * 100).toFixed(2)}%` }));
           out.push(`<div class="ck-pt">Heating · hours a day <span class="small">· hours, averaged over rooms</span></div>
@@ -4764,7 +4796,7 @@ class RoomThermostatPage extends HTMLElement {
         }
         // Inside
         if (!hid.has("ins")) {
-          const ins = W.map((d) => d.inside).filter((x) => typeof x === "number");
+          const ins = [...W, ...WC].map((d) => d?.inside).filter((x) => typeof x === "number");
           const iLo = Math.min(Math.floor(comfort) - 2, ...ins.map(Math.floor));
           const iHi = Math.max(Math.ceil(comfort) + 2, ...ins.map(Math.ceil));
           const iy = (x) => 70 - ((x - iLo) / (iHi - iLo)) * 70;
@@ -4776,6 +4808,7 @@ class RoomThermostatPage extends HTMLElement {
               <svg viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true">
                 <rect x="0" y="${iy(comfort + 0.5).toFixed(1)}" width="1000" height="${(iy(comfort - 0.5) - iy(comfort + 0.5)).toFixed(1)}" fill="var(--ok)" fill-opacity=".10"></rect>
                 ${ChartKit.grid(ticks)}
+                ${C ? `<path d="${lineOf("inside", iy, WC)}" fill="none" stroke="var(--accent)" stroke-opacity=".4" stroke-width="1.25" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>` : ""}
                 <path d="${lineOf("inside", iy)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
               </svg></div>`);
         }
@@ -4785,14 +4818,14 @@ class RoomThermostatPage extends HTMLElement {
       },
       get after() { return gk; },
       legend: [{ id: "out", label: "Outside", swc: "sw", sw: "background:var(--c-floor)" },
-        { id: "heat", label: D.some((d) => d.cool > 0) ? "Heating / cooling" : "Heating", swc: "sw box", sw: "background:var(--c-rad)" },
+        { id: "heat", label: [...D, ...(C || [])].some((d) => d?.cool > 0) ? "Heating / cooling" : "Heating", swc: "sw box", sw: "background:var(--c-rad)" },
         { id: "ins", label: "Inside", swc: "sw", sw: "background:var(--accent)" }],
       hint: "Tap a day to read it",
     });
     return chart;
   }
 
-  _wxStats(data) {
+  _wxStats(data, cmp) {
     const e = data.effects || {};
     const enough = typeof e.per_degree === "number";
     const lacking = `needs ${e.needed} heating days, has ${e.heating_days}`;
@@ -4812,9 +4845,19 @@ class RoomThermostatPage extends HTMLElement {
     // A windy or sunny figure that says "more" for a negative number would read backwards.
     if (e.windy && e.windy.pct < 0) stats[1].sub = "less heating than a calm day at the same temperature";
     if (e.sunny && e.sunny.pct > 0) stats[2].sub = "more heating than a cloudy day at the same temperature";
-    return `<section><div class="sl">What the weather does to your house <span class="est">· worked out from the days above</span></div>
+    // Comparing: the same figure worked out from the earlier days, or "—" when they cannot give it.
+    const ce = cmp ? cmp.effects || {} : null;
+    if (ce) {
+      const w = [typeof ce.per_degree === "number" ? `+${ce.per_degree.toFixed(1)} h a day` : null,
+        ce.windy && typeof ce.windy.pct === "number" ? pct(ce.windy.pct) : null,
+        ce.sunny && typeof ce.sunny.pct === "number" ? pct(ce.sunny.pct) : null,
+        typeof ce.starts_below === "number" ? `about ${number(ce.starts_below)} °C` : null];
+      stats.forEach((s, i) => { s.was = w[i] || "—"; });
+    }
+    return `<section><div class="sl">What the weather does to your house <span class="est">· worked out from the days above</span>${
+      cmp ? `<span class="est">was: ${esc(RoomThermostatPage._period(cmp.start, cmp.end))}, ${esc(this._sel("wx").cmp.kind === "custom" ? "the days picked" : this._sel("wx").cmp.label.toLowerCase())}</span>` : ""}</div>
       <div class="grid g4">${stats.map((s) => `<div class="cell"><span class="lbl ilbl">${s.label}${this._info(s.key, s.label, s.info)}</span>
-        <span class="read">${esc(s.value)}</span><span class="small">${esc(s.sub)}</span>
+        <span class="read">${esc(s.value)}</span>${s.was ? `<span class="small wx-was">was ${esc(s.was)}</span>` : ""}<span class="small">${esc(s.sub)}</span>
         ${s.link ? `<button class="lnk" data-act="go" data-v="#house/season">See Season</button>` : ""}<span class="small wx-n">${esc(s.n)}</span></div>`).join("")}</div></section>`;
   }
 

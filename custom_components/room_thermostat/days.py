@@ -258,6 +258,10 @@ class DayLog:
         finally:
             self._running = False
 
+    def first(self) -> str | None:
+        """The oldest day kept (YYYY-MM-DD), or None when none is."""
+        return min(self._days) if self._days else None
+
     def rows(self, first: date, last: date) -> list[dict[str, Any]]:
         """Kept days from first to last, inclusive, oldest first."""
         a, b = first.isoformat(), last.isoformat()

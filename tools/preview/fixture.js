@@ -473,30 +473,61 @@ function roomHistory(message) {
   };
 }
 
+/** One preview day, `back` days before today; `colder` takes that many degrees off (the comparison). */
+function weatherDay(d, back, colder = 0) {
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (back === 40 || back === 41) return { date: iso, known: false };
+  const out = 3.6 + 12 * Math.pow(back / 89, 1.1) + Math.sin(back * 1.31) * 1.7 - ([12, 13, 14].includes(back) ? 5 : 0) - colder;
+  const cloud = [5, 6].includes(back) ? 10 : Math.round(62 + Math.sin(back * 1.07) * 28);
+  const wind = [12, 13, 14].includes(back) ? 10.5 : 2.6 + Math.abs(Math.sin(back * 0.83)) * 3.6;
+  let heat = Math.max(0, 1.45 * (14.4 - out)) * (wind >= 7 ? 1.18 : 1) * (cloud < 30 ? 0.88 : 1);
+  heat = Math.min(24, heat) * (back === 0 ? 0.55 : 1);
+  const old = back > 60;
+  return {
+    date: iso, known: true, today: back === 0, source: old ? "statistics" : "states",
+    out, out_min: out - 2.8, out_max: out + 2.4, wind: old ? null : wind, gust: old ? null : wind * 1.6, cloud: old ? null : cloud,
+    heat, cool: out > 19.5 ? (out - 19.5) * 2 : 0, inside: 21 + Math.sin(back * 0.9) * 0.15,
+    rooms: Object.fromEntries(ROOMS.filter((r) => MEANS[r.id] !== null).map((r, k) => [r.id, heat * [1.08, 1.0, 0.9, 1.35][k]])),
+  };
+}
+
+/** The first day the preview's day log has: 120 days back, so "Same period last year" is greyed. */
+const WX_KEPT = 120;
+
 function weatherDays(message) {
   const custom = message.span === "custom";
   const lastDay = custom ? new Date(Math.min(message.end - 1, Date.now() / 1000) * 1000) : new Date();
   const n = custom ? Math.max(1, Math.round((lastDay.getTime() / 1000 - message.start) / 86400 + 0.5)) : { "7d": 7, "30d": 30, "90d": 90 }[message.span];
   const shiftBack = custom ? Math.round((Date.now() - lastDay.getTime()) / 86400000) : 0;
   const today = new Date(lastDay);
+  const now = new Date();
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
   const days = Array.from({ length: n }, (_, j) => {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - j));
-    const back = n - 1 - j + shiftBack;
-    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    if (back === 40 || back === 41) return { date: iso, known: false };
-    const out = 3.6 + 12 * Math.pow(back / 89, 1.1) + Math.sin(back * 1.31) * 1.7 - ([12, 13, 14].includes(back) ? 5 : 0);
-    const cloud = [5, 6].includes(back) ? 10 : Math.round(62 + Math.sin(back * 1.07) * 28);
-    const wind = [12, 13, 14].includes(back) ? 10.5 : 2.6 + Math.abs(Math.sin(back * 0.83)) * 3.6;
-    let heat = Math.max(0, 1.45 * (14.4 - out)) * (wind >= 7 ? 1.18 : 1) * (cloud < 30 ? 0.88 : 1);
-    heat = Math.min(24, heat) * (back === 0 ? 0.55 : 1);
-    const old = back > 60;
-    return {
-      date: iso, known: true, today: back === 0, source: old ? "statistics" : "states",
-      out, out_min: out - 2.8, out_max: out + 2.4, wind: old ? null : wind, gust: old ? null : wind * 1.6, cloud: old ? null : cloud,
-      heat, cool: out > 19.5 ? (out - 19.5) * 2 : 0, inside: 21 + Math.sin(back * 0.9) * 0.15,
-      rooms: Object.fromEntries(ROOMS.filter((r) => MEANS[r.id] !== null).map((r, k) => [r.id, heat * [1.08, 1.0, 0.9, 1.35][k]])),
-    };
+    return weatherDay(d, n - 1 - j + shiftBack);
   });
+  // 0.24.4: the earlier period, day for day; null for a day the log does not have.
+  let compare = null;
+  if (message.compare) {
+    const first = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1));
+    const back = message.compare === "previous" ? n : message.compare === "last_year" ? 364 : null;
+    const c0 = back !== null ? new Date(first.getFullYear(), first.getMonth(), first.getDate() - back) : new Date(message.compare_start * 1000);
+    const cLast = back !== null ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - back) : new Date((message.compare_end - 1) * 1000);
+    const rows = Array.from({ length: n }, (_, i) => {
+      const d = new Date(c0.getFullYear(), c0.getMonth(), c0.getDate() + i, 12);
+      const ago = Math.round((midnight(now) - midnight(d)) / 86400);
+      if (d > cLast || ago > WX_KEPT || ago < 0) return null;
+      const row = weatherDay(d, ago, 1.6);
+      return row.known ? { ...row, today: ago === 0 } : null;
+    });
+    const whole = rows.filter((r) => r && !r.today);
+    compare = {
+      kind: message.compare, start: midnight(c0), end: midnight(new Date(c0.getFullYear(), c0.getMonth(), c0.getDate() + Math.min(n, Math.round((midnight(cLast) - midnight(c0)) / 86400) + 1))),
+      days: rows,
+      effects: whole.length >= 10 ? { heating_days: whole.length, needed: 10, per_degree: 1.62, starts_below: 13.8, windy: { pct: 22, days: 3, others: whole.length - 3 }, sunny: null }
+        : { heating_days: whole.length, needed: 10, per_degree: null, starts_below: null, windy: null, sunny: null },
+    };
+  }
   const enough = n >= 30;
   const t0 = Math.ceil(Date.now() / 3600000) * 3600;
   return {
@@ -508,6 +539,8 @@ function weatherDays(message) {
       : ROOMS.filter((r) => MEANS[r.id] !== null).map((r) => ({ id: r.id, name: r.name, per_degree: null, windy: null, heating_days: 6 })),
     source: { entity_id: "weather.forecast_home", outdoor: HOUSE.outdoor_sensor, name: "Forecast Home", met_no: true },
     forecast: Array.from({ length: 49 }, (_, k) => ({ t: t0 + k * 3600, temp: 4.2 - 7.5 * Math.sin(Math.min(1, k / 30) * Math.PI / 2) + Math.sin(k * 0.26) * 1.2 })),
+    first_day: (() => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - WX_KEPT); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(),
+    compare,
   };
 }
 

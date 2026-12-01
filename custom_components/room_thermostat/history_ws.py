@@ -409,15 +409,63 @@ async def _forecast(hass: HomeAssistant, entity_id: str | None) -> list[dict[str
     return out or None
 
 
+async def _weather_rows(hass: HomeAssistant, store, first: date, last: date, now: float) -> dict[str, dict]:
+    """The days from first to last as the day log keeps them, with the recent ones it does not
+    have yet read from exact states."""
+    log = _log(hass)
+    kept = {row["date"]: row for row in (log.rows(first, last) if log else [])}
+    horizon = now - history.keep_seconds(hass) + 3600.0
+    recent = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+    recent = [d for d in recent if d.isoformat() not in kept and bounds(d)[0] >= horizon]
+    kept.update(await async_rows_from_states(hass, store, recent, until=now))
+    return kept
+
+
+def _weather_day(row: dict[str, Any], today: date) -> dict[str, Any]:
+    def mean(values):
+        values = [v for v in values if v is not None]
+        return round(sum(values) / len(values), 2) if values else None
+
+    rooms = row.get("rooms", {})
+    return {
+        "date": row["date"], "known": True, "today": row["date"] == today.isoformat(), "source": row.get("source"),
+        "out": row.get("out"), "out_min": row.get("out_min"), "out_max": row.get("out_max"),
+        "wind": row.get("wind"), "gust": row.get("gust"), "cloud": row.get("cloud"),
+        "heat": mean(r.get("ran") for r in rooms.values()),
+        "cool": mean(r.get("cooled") for r in rooms.values()),
+        "inside": mean(r.get("mean") for r in rooms.values()),
+        "rooms": {room_id: r.get("ran") for room_id, r in rooms.items()},
+    }
+
+
+def _has_data(row: dict[str, Any] | None) -> bool:
+    return bool(row) and (bool(row.get("rooms")) or any(row.get(k) is not None for k in ("out", "wind", "cloud")))
+
+
+def _first_day(hass: HomeAssistant, now: float) -> str:
+    """The first day House · Weather can say anything about: the oldest the day log keeps, or the
+    first the recorder's exact states still cover."""
+    log = _log(hass)
+    kept = log.first() if log else None
+    horizon = _local_date(now - history.keep_seconds(hass) + 3600.0).isoformat()
+    return min(kept, horizon) if kept else horizon
+
+
 @websocket_api.require_admin
 @websocket_api.async_response
 @websocket_api.websocket_command({
     vol.Required("type"): "room_thermostat/weather",
     vol.Required("span"): vol.In([*WEATHER_DAYS, "custom"]),
     **_CUSTOM,
+    **_COMPARE,
 })
 async def ws_weather(hass, connection, msg) -> None:
-    """A row per day — outside, wind, cloud, heating, cooling, inside — and what they add up to."""
+    """A row per day — outside, wind, cloud, heating, cooling, inside — and what they add up to.
+
+    With `compare`, the earlier period's days, one under each of this period's: the period
+    before, the same days last year (364 back, the same weekdays) or a range picked. A day it
+    has nothing for is None.
+    """
     try:
         store = _store(hass)
     except ValueError as err:
@@ -434,37 +482,40 @@ async def ws_weather(hass, connection, msg) -> None:
         first, last = _local_date(window[0]), _local_date(window[1] - 1)
     else:
         first, last = today - timedelta(days=WEATHER_DAYS[msg["span"]] - 1), today
-    log = _log(hass)
-    kept = {row["date"]: row for row in (log.rows(first, last) if log else [])}
-    horizon = now - history.keep_seconds(hass) + 3600.0
-    recent = [first + timedelta(days=n) for n in range((last - first).days + 1)]
-    recent = [d for d in recent if d.isoformat() not in kept and bounds(d)[0] >= horizon]
-    kept.update(await async_rows_from_states(hass, store, recent, until=now))
-
-    def mean(values):
-        values = [v for v in values if v is not None]
-        return round(sum(values) / len(values), 2) if values else None
+    count = (last - first).days + 1
+    c_days = None
+    if msg.get("compare"):
+        c_window = _compare_window(connection, msg, bounds(first)[0], bounds(last)[1], now)
+        if c_window is None:
+            return
+        if msg["compare"] == "custom":
+            c_first, c_last = _local_date(c_window[0]), _local_date(c_window[1] - 1)
+        else:
+            back = timedelta(days=count if msg["compare"] == "previous" else YEAR_S // 86400)
+            c_first, c_last = first - back, last - back
+        c_days = (c_first, min(c_last, c_first + timedelta(days=count - 1)))
+    kept = await _weather_rows(hass, store, first, last, now)
 
     days = []
-    for n in range((last - first).days + 1):
+    for n in range(count):
         day = first + timedelta(days=n)
         row = kept.get(day.isoformat())
-        if row is None:
-            days.append({"date": day.isoformat(), "known": False})
-            continue
-        rooms = row.get("rooms", {})
-        days.append({
-            "date": row["date"], "known": True, "today": day == today, "source": row.get("source"),
-            "out": row.get("out"), "out_min": row.get("out_min"), "out_max": row.get("out_max"),
-            "wind": row.get("wind"), "gust": row.get("gust"), "cloud": row.get("cloud"),
-            "heat": mean(r.get("ran") for r in rooms.values()),
-            "cool": mean(r.get("cooled") for r in rooms.values()),
-            "inside": mean(r.get("mean") for r in rooms.values()),
-            "rooms": {room_id: r.get("ran") for room_id, r in rooms.items()},
-        })
+        days.append(_weather_day(row, today) if row is not None else {"date": day.isoformat(), "known": False})
     # Today is not over: it would read as a mild day that needed little heat.
     whole = [d for d in days if d.get("known") and not d.get("today")]
     ranked = room_effects(whole, list(src["rooms"]))
+
+    compare = None
+    if c_days:
+        c_first, c_last = c_days
+        c_kept = await _weather_rows(hass, store, c_first, c_last, now)
+        rows = []
+        for n in range(count):
+            day = c_first + timedelta(days=n)
+            row = c_kept.get(day.isoformat()) if day <= c_last else None
+            rows.append(_weather_day(row, today) if _has_data(row) else None)
+        compare = {"kind": msg["compare"], "start": bounds(c_first)[0], "end": bounds(c_last)[1], "days": rows,
+                   "effects": weather_effects([d for d in rows if d and not d["today"]])}
     weather = src["weather"]
     state = hass.states.get(weather) if weather else None
     connection.send_result(msg["id"], {
@@ -477,6 +528,8 @@ async def ws_weather(hass, connection, msg) -> None:
             "met_no": bool(state and "met.no" in str(state.attributes.get("attribution", "")).lower()),
         },
         "forecast": await _forecast(hass, weather),
+        "first_day": _first_day(hass, now),
+        "compare": compare,
     })
 
 
