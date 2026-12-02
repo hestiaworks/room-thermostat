@@ -190,7 +190,7 @@ async def test_links_section_counts_the_rooms_and_the_forecast(hass, hass_ws_cli
     message = await ws(hass, hass_ws_client, type="room_thermostat/links")
     assert message["success"], message
     result = message["result"]
-    assert result["self"] == DOMAIN and result["version"] == "0.24.5"
+    assert result["self"] == DOMAIN and result["version"] == "0.24.6"
     boiler, ufh = result["modules"]
     assert (boiler["domain"], boiler["state"], boiler["version"], boiler["needs"], boiler["newer"]) == (
         "ebus_boiler", "linked", "0.1.22", None, None)
