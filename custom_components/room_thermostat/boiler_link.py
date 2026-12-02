@@ -23,7 +23,7 @@ from typing import Any, Literal
 import voluptuous as vol
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry, ConfigEntryChange
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceNotFound
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
@@ -236,7 +236,9 @@ class BoilerLink:
         try:
             await self.hass.services.async_call(BOILER, service, data, blocking=True)
         except (vol.Invalid, HomeAssistantError) as err:
-            if plain is None:
+            # No boiler service at all says nothing about the new values: retrying
+            # without them would only fail again under a misleading warning.
+            if plain is None or isinstance(err, ServiceNotFound):
                 return self._failed(err)
             # Whatever went wrong with the extra values, the room still asks for heat:
             # a refusal of them must never leave it cold. Remembered only when it is
@@ -256,6 +258,8 @@ class BoilerLink:
             return await self._call(service, plain)
         # Heard again: the next failure is news and is logged.
         self._warned = False
+        if plain is not None:
+            self._odd_refusal_logged = False  # the full request went through: a later refusal is news
         if service == "request_heat":
             self.ok_at = dt_util.utcnow().timestamp()
         return True
