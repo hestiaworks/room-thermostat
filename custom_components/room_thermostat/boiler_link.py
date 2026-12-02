@@ -115,6 +115,19 @@ def _unknown_keys(err: vol.Invalid, keys) -> bool:
     return any(list(e.path)[:1] and e.path[0] in keys and "extra keys" in str(e.msg) for e in errors)
 
 
+def _older_boiler(err: Exception) -> bool:
+    """Whether a refusal says the boiler does not know the adaptive keys, however it was wrapped."""
+    seen = err
+    while seen is not None:
+        if isinstance(seen, vol.Invalid) and _unknown_keys(seen, ADAPTIVE_KEYS):
+            return True
+        text = str(seen)
+        if "extra keys not allowed" in text and any(key in text for key in ADAPTIVE_KEYS):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
 class BoilerLink:
     def __init__(self, hass: HomeAssistant, store: RoomStore) -> None:
         self.hass = hass
@@ -135,6 +148,7 @@ class BoilerLink:
         # changes (the boiler was updated and linked again) or Home Assistant restarts, rooms
         # ask without them, rather than be refused once a minute each.
         self._plain_for: dict | None = None
+        self._odd_refusal_logged = False  # a refusal not recognisably an older boiler: said once
 
     @property
     def linked(self) -> bool:
@@ -221,17 +235,25 @@ class BoilerLink:
         sent instead when the boiler refuses those as keys it does not know."""
         try:
             await self.hass.services.async_call(BOILER, service, data, blocking=True)
-        except vol.Invalid as err:
-            if plain is not None and _unknown_keys(err, ADAPTIVE_KEYS):
-                if self._takes_adaptive():  # two rooms refused at once are still one warning
-                    _LOGGER.warning("The boiler does not take the room's temperature, target, warming rate or the "
-                                    "outdoor average; update Boiler (eBUS) to 0.1.24 or later for adaptive flow and "
-                                    "the weather curve. Rooms ask it for heat without them")
+        except (vol.Invalid, HomeAssistantError) as err:
+            if plain is None:
+                return self._failed(err)
+            # Whatever went wrong with the extra values, the room still asks for heat:
+            # a refusal of them must never leave it cold. Remembered only when it is
+            # recognisably an older boiler — told by the words, because how Home
+            # Assistant wraps a schema refusal is not the same in every version.
+            older = _older_boiler(err)
+            if older and self._takes_adaptive():  # two rooms refused at once are still one warning
+                _LOGGER.warning("The boiler does not take the room's temperature, target, warming rate or the "
+                                "outdoor average; update Boiler (eBUS) to 0.1.24 or later for adaptive flow and "
+                                "the weather curve. Rooms ask it for heat without them")
+            if older:
                 self._plain_for = self.store.house.boiler_link
-                return await self._call(service, plain)
-            return self._failed(err)
-        except HomeAssistantError as err:
-            return self._failed(err)
+            elif not self._odd_refusal_logged:
+                self._odd_refusal_logged = True
+                _LOGGER.warning("The boiler refused a room's temperature, target, warming rate or outdoor average "
+                                "(%s); the room asks for heat without them and they are tried again each minute", err)
+            return await self._call(service, plain)
         # Heard again: the next failure is news and is logged.
         self._warned = False
         if service == "request_heat":

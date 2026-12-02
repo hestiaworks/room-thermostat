@@ -233,12 +233,61 @@ async def test_a_value_the_boiler_refuses_is_not_mistaken_for_an_older_boiler(ha
     outside(hass, -9.0)
     await heat(hass)
     await renew(hass)
-    assert requests(calls) == []
+    # The room still asks for heat, without the values, rather than not at all.
+    sent = requests(calls)
+    assert sent and not NEW & set(sent[-1])
     assert "does not take the room's temperature" not in caplog.text
     # The value comes into range: the new fields are still sent.
     outside(hass, 1.0)
     await renew(hass)
     assert requests(calls)[-1]["outdoor"] == 1.0
+
+
+def wrapped_boiler(hass, message):
+    """A boiler refusing the new keys the way a later Home Assistant might report it:
+    a HomeAssistantError rather than the raw vol.Invalid."""
+    from homeassistant.exceptions import HomeAssistantError
+    calls = []
+
+    async def record(call):
+        if NEW & set(call.data):
+            raise HomeAssistantError(message)
+        calls.append((call.service, dict(call.data)))
+
+    hass.services.async_register("ebus_boiler", "request_heat", record)
+    hass.services.async_register("ebus_boiler", "cancel_heat", record)
+    return calls
+
+
+async def test_an_older_boiler_is_recognised_however_the_refusal_is_wrapped(hass, caplog):
+    caplog.set_level(logging.WARNING)
+    calls = wrapped_boiler(hass, "Validation error: extra keys not allowed @ data['outdoor']")
+    await hub(hass)
+    await link(hass, version="0.1.23")
+    await bedroom(hass)
+    outside(hass, -9.0)
+    await heat(hass)
+    await renew(hass)
+    await renew(hass)
+    sent = requests(calls)
+    assert sent and all(not NEW & set(data) for data in sent)
+    assert caplog.text.count("does not take the room's temperature") == 1
+
+
+async def test_any_refusal_of_the_new_fields_still_asks_for_heat(hass, caplog):
+    # Not recognisably an older boiler: the plain request goes this time, and the
+    # new fields are tried again next minute rather than given up on.
+    caplog.set_level(logging.WARNING)
+    calls = wrapped_boiler(hass, "Something else went wrong")
+    await hub(hass)
+    await link(hass)
+    await bedroom(hass)
+    outside(hass, -9.0)
+    await heat(hass)
+    await renew(hass)
+    sent = requests(calls)
+    assert sent and not NEW & set(sent[-1])
+    assert hass.data[DOMAIN]["boiler_link"]._plain_for is None
 
 
 # ---- the pieces --------------------------------------------------------------------------------------------
