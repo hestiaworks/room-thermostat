@@ -114,7 +114,10 @@ SIGNAL_OUTDOOR_AVERAGE = "room_thermostat_outdoor_average"
 # Boiler takes request_heat, every Underfloor heating set_room_demand. A linked module older than
 # NEWER still works, and the row says what updating it adds.
 FLOW_FROM = {"ebus_boiler": "0.1.0", "underfloor_heating": "0.1.0"}
-NEWER = {"ebus_boiler": ("0.1.17", "the forecast’s minimum flow")}
+# One version per module: the newest that adds something this module uses. Boiler 0.1.17 took the
+# forecast's minimum flow; 0.1.24 reads each radiator room's temperature, target, warming rate and the
+# outdoor average, without which its adaptive flow and weather curve never act.
+NEWER = {"ebus_boiler": ("0.1.24", "adaptive flow and the weather curve")}
 
 PAGE_COMPONENT = "room-thermostat-page"
 PAGE_URL_PATH = "room-thermostat"

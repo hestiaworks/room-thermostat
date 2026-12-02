@@ -3,15 +3,22 @@
 While the boiler is linked, every room that wants heat calls
 `ebus_boiler.request_heat` at once and again every 60 s, and
 `ebus_boiler.cancel_heat` when it stops wanting heat. The boiler decides the
-flow; a room only says it wants heat, and whether that is from radiators or
-from the floor.
+flow; a room says it wants heat, and whether that is from radiators or from
+the floor.
+
+A radiator room also tells the boiler what its adaptive flow and weather curve
+need (Boiler 0.1.24): the room's temperature, the target it is held to, how
+fast it is warming, and the house's outdoor average. A boiler older than that
+refuses them as keys it does not know, and is then asked without them.
 """
 
 from __future__ import annotations
 
 import logging
+import math
+from collections import deque
 from datetime import timedelta
-from typing import Literal
+from typing import Any, Literal
 
 import voluptuous as vol
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry, ConfigEntryChange
@@ -31,6 +38,19 @@ BOILER = "ebus_boiler"
 # The linked modules, and the house field each link lives in.
 LINKS = {BOILER: "boiler_link", "underfloor_heating": "ufh_link"}
 RENEW = timedelta(seconds=60)
+# How fast a room warms is the trend of its temperature over the last half
+# hour: long enough that a sensor read to a tenth of a degree gives a steady
+# slope, short enough to see the boiler's last flow change (it waits 30 min
+# between steps). Under 20 minutes of readings there is no rate to give.
+RATE_WINDOW = 30 * 60
+RATE_MIN_SPAN = 20 * 60
+# What the boiler takes (its request_heat schema). A value outside these would
+# have the whole request refused, so it is left out instead.
+ROOM_RANGE = (-30.0, 60.0)
+OUTDOOR_RANGE = (-50.0, 50.0)
+RATE_RANGE = (-10.0, 10.0)
+# The keys only a Boiler from 0.1.24 knows.
+ADAPTIVE_KEYS = ("temperature", "target", "outdoor", "rate")
 
 
 def heat_kind(room: Room) -> Literal["radiator", "floor"]:
@@ -43,6 +63,56 @@ def heat_kind(room: Room) -> Literal["radiator", "floor"]:
     if room.floor or any("under_floor" in heater for heater in room.heaters):
         return "floor"
     return "radiator"
+
+
+def warming_rate(samples) -> float | None:
+    """°C an hour: the least-squares slope of (time s, temperature °C) samples.
+
+    A slope through every reading rather than last minus first, so one reading
+    that ticks over to the next tenth of a degree does not swing the rate.
+    None until the readings span RATE_MIN_SPAN.
+    """
+    samples = list(samples)
+    if len(samples) < 2 or samples[-1][0] - samples[0][0] < RATE_MIN_SPAN:
+        return None
+    n = len(samples)
+    mean_t = sum(t for t, _ in samples) / n
+    mean_v = sum(v for _, v in samples) / n
+    spread = sum((t - mean_t) ** 2 for t, _ in samples)
+    if spread <= 0:
+        return None
+    slope = sum((t - mean_t) * (v - mean_v) for t, v in samples) / spread
+    return slope * 3600.0
+
+
+def _number(value: Any) -> float | None:
+    """A finite number, or None. A bool is not a temperature, though Python counts it as an int."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def adaptive_fields(temperature: Any, target: Any, outdoor: Any, rate: Any) -> dict[str, float]:
+    """The values the boiler's adaptive flow and weather curve read, without the unknown ones.
+
+    An unknown value is left out rather than sent as null (the boiler takes a
+    number or nothing), and so is one outside what the boiler accepts, which
+    would otherwise have it refuse the whole request and leave the room cold.
+    """
+    fields = {}
+    for key, value, (low, high) in (("temperature", temperature, ROOM_RANGE), ("target", target, ROOM_RANGE),
+                                    ("outdoor", outdoor, OUTDOOR_RANGE), ("rate", rate, RATE_RANGE)):
+        value = _number(value)
+        if value is not None and low <= value <= high:
+            fields[key] = round(value, 2)
+    return fields
+
+
+def _unknown_keys(err: vol.Invalid, keys) -> bool:
+    """Whether the boiler refused some of `keys` as keys it does not know (a Boiler before 0.1.24)."""
+    errors = err.errors if isinstance(err, vol.MultipleInvalid) else [err]
+    return any(list(e.path)[:1] and e.path[0] in keys and "extra keys" in str(e.msg) for e in errors)
 
 
 class BoilerLink:
@@ -59,6 +129,12 @@ class BoilerLink:
         # or until the source asks again.
         self._cancels: set[str] = set()
         self.ok_at: float | None = None  # when the boiler last took a request: Linked modules shows it
+        # Each asking radiator room's recent temperatures, (time, °C), for its warming rate.
+        self._samples: dict[str, deque[tuple[float, float]]] = {}
+        # The link a boiler that refused the adaptive keys was linked under. Until the link
+        # changes (the boiler was updated and linked again) or Home Assistant restarts, rooms
+        # ask without them, rather than be refused once a minute each.
+        self._plain_for: dict | None = None
 
     @property
     def linked(self) -> bool:
@@ -106,31 +182,67 @@ class BoilerLink:
     def _source(self, room: Room) -> str:
         return f"{DOMAIN}.{room.id}" + ("_floor" if self._kind(room) == "floor" else "")
 
-    def _reason(self, room: Room) -> str:
+    def _room_now(self, room: Room) -> tuple[Any, Any]:
+        """The room's temperature and the target it is actually held to (Away lowers it)."""
         entity_id = er.async_get(self.hass).async_get_entity_id("climate", DOMAIN, room.id)
         state = self.hass.states.get(entity_id) if entity_id else None
-        # The target the room is actually held to: Away lowers it.
         attrs = state.attributes if state else {}
-        now = attrs.get("current_temperature")
-        target = attrs.get("effective_target", attrs.get("temperature"))
+        return attrs.get("current_temperature"), attrs.get("effective_target", attrs.get("temperature"))
+
+    def _reason(self, room: Room) -> str:
+        now, target = self._room_now(room)
         if isinstance(now, (int, float)) and isinstance(target, (int, float)) and target > now:
             return f"{target - now:.1f} °C below target"
         return "wants heat"
 
-    async def _call(self, service: str, data: dict) -> bool:
-        """True once the boiler has it."""
+    def _adaptive(self, room: Room) -> dict[str, float]:
+        """What the boiler's adaptive flow and weather curve need from a radiator room, as far as it is known.
+
+        Every request (the first and each renewal) records the room's
+        temperature, so the warming rate is worked out from what this room did
+        while it was asking, a reading a minute.
+        """
+        temperature, target = self._room_now(room)
+        samples = self._samples.setdefault(room.id, deque())
+        now = dt_util.utcnow().timestamp()
+        reading = _number(temperature)
+        if reading is not None and (not samples or now > samples[-1][0]):
+            samples.append((now, reading))
+        while samples and samples[0][0] < now - RATE_WINDOW:
+            samples.popleft()
+        outdoor = self.hass.data.get(DOMAIN, {}).get("outdoor_average")
+        return adaptive_fields(temperature, target, outdoor, warming_rate(samples))
+
+    def _takes_adaptive(self) -> bool:
+        return self._plain_for is None or self._plain_for != self.store.house.boiler_link
+
+    async def _call(self, service: str, data: dict, plain: dict | None = None) -> bool:
+        """True once the boiler has it. `plain`: the same request without the adaptive keys,
+        sent instead when the boiler refuses those as keys it does not know."""
         try:
             await self.hass.services.async_call(BOILER, service, data, blocking=True)
-        except (HomeAssistantError, vol.Invalid) as err:
-            if not self._warned:
-                self._warned = True
-                _LOGGER.warning("Room Thermostat could not ask the boiler for heat: %s", err)
-            return False
+        except vol.Invalid as err:
+            if plain is not None and _unknown_keys(err, ADAPTIVE_KEYS):
+                if self._takes_adaptive():  # two rooms refused at once are still one warning
+                    _LOGGER.warning("The boiler does not take the room's temperature, target, warming rate or the "
+                                    "outdoor average; update Boiler (eBUS) to 0.1.24 or later for adaptive flow and "
+                                    "the weather curve. Rooms ask it for heat without them")
+                self._plain_for = self.store.house.boiler_link
+                return await self._call(service, plain)
+            return self._failed(err)
+        except HomeAssistantError as err:
+            return self._failed(err)
         # Heard again: the next failure is news and is logged.
         self._warned = False
         if service == "request_heat":
             self.ok_at = dt_util.utcnow().timestamp()
         return True
+
+    def _failed(self, err: Exception) -> bool:
+        if not self._warned:
+            self._warned = True
+            _LOGGER.warning("Room Thermostat could not ask the boiler for heat: %s", err)
+        return False
 
     async def _cancel(self, source: str) -> None:
         if await self._call("cancel_heat", {"source": source}):
@@ -150,10 +262,21 @@ class BoilerLink:
             await self._cancel(old)
         self._asked[room.id] = source
         self._cancels.discard(source)  # asked again: its old cancel no longer matters
-        await self._call("request_heat", {
+        data = {
             "source": source, "kind": kind,
             "label": room.name + (" floor" if kind == "floor" else ""), "reason": self._reason(room),
-        })
+        }
+        if kind != "radiator":
+            # The floor's flow is Underfloor heating's to work out: a floor request says nothing new.
+            self._samples.pop(room.id, None)
+            await self._call("request_heat", data)
+            return
+        # Sampled even while an older boiler is asked without them, so the rate is ready once it is updated.
+        adaptive = self._adaptive(room)
+        if adaptive and self._takes_adaptive():
+            await self._call("request_heat", {**data, **adaptive}, plain=data)
+        else:
+            await self._call("request_heat", data)
 
     @callback
     def _changed(self, room_id: str, demand: bool) -> None:
@@ -165,6 +288,8 @@ class BoilerLink:
         if demand:
             self.hass.async_create_task(self._request(room))
         elif was:
+            # Its warming rate starts again the next time it asks: a room that stopped is not warming now.
+            self._samples.pop(room_id, None)
             source = self._asked.pop(room_id, None) or self._source(room)
             self.hass.async_create_task(self._cancel(source))
 

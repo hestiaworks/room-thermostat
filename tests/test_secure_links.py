@@ -179,7 +179,7 @@ async def ws(hass, hass_ws_client, **msg):
 
 
 async def test_links_section_counts_the_rooms_and_the_forecast(hass, hass_ws_client, monkeypatch):
-    installed(monkeypatch, ebus_boiler="0.1.22", underfloor_heating="0.5.4")
+    installed(monkeypatch, ebus_boiler="0.1.24", underfloor_heating="0.5.4")
     await hub(hass)
     r = await room(hass)
     fake_boiler(hass, [False])
@@ -193,7 +193,7 @@ async def test_links_section_counts_the_rooms_and_the_forecast(hass, hass_ws_cli
     assert result["self"] == DOMAIN and result["version"] == "0.24.6"
     boiler, ufh = result["modules"]
     assert (boiler["domain"], boiler["state"], boiler["version"], boiler["needs"], boiler["newer"]) == (
-        "ebus_boiler", "linked", "0.1.22", None, None)
+        "ebus_boiler", "linked", "0.1.24", None, None)
     assert boiler["facts"]["count"] == 2 and boiler["facts"]["at"] is not None
     assert (ufh["state"], ufh["facts"]) == ("none", {"at": None, "count": 0})
 
@@ -216,7 +216,7 @@ async def test_an_older_boiler_still_flows_and_says_what_updating_adds(hass, has
     await link(hass, version="0.1.12")
     boiler, ufh = (await ws(hass, hass_ws_client, type="room_thermostat/links"))["result"]["modules"]
     assert (boiler["state"], boiler["needs"]) == ("linked", None)
-    assert boiler["newer"] == {"version": "0.1.17", "what": "the forecast’s minimum flow"}
+    assert boiler["newer"] == {"version": "0.1.24", "what": "adaptive flow and the weather curve"}
     assert (ufh["state"], ufh["version"]) == ("missing", None)
 
 

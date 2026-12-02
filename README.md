@@ -186,6 +186,12 @@ modules (`ebus_boiler.request_heat`, `cancel_heat`,
 `underfloor_heating.set_room_demand`): a script, Node-RED flow or AppDaemon app
 that calls them must run as an admin user or from an automation.
 
+A radiator room asking the boiler also tells it the room's temperature, the
+target it is held to, how fast it has warmed over the last 30 minutes (once
+there are 20 minutes of readings) and the outdoor average, so the boiler's
+adaptive flow and weather curve can act (Boiler 0.1.24 or later). An older
+boiler is asked without them.
+
 ## Licence
 
 MIT.
