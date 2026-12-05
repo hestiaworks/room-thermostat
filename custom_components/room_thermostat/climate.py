@@ -40,7 +40,8 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from . import control, seasons
+from . import control, mixing, seasons
+from dataclasses import replace as _replace
 from .house_mode import house_request
 from .schedule import current as scheduled_now, next_change
 from .model import Room
@@ -245,6 +246,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._before_early: float | None = None
         self._decision: control.Decision | None = None
         self._floor_sent: dict[str, Any] | None = None
+        # Mixing the air with the unit's fan (mixing.py): the run, and when we last told the unit anything.
+        self._mix = mixing.MixState()
+        self._mix_why: str | None = None
+        self._ac_cmd_at: float | None = None
+        # Changes to the unit before the room started are no one's: a restart sets every state anew.
+        self._mix_from: float | None = None
         # A device per room, so its thermostat and its demand sensor group
         # together and both take the room's name.
         self._attr_device_info = DeviceInfo(
@@ -447,6 +454,12 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             "keep_warm": room.keep_warm and room.floor,
             "follow": self._following,
             "heat_call": bool(decision and decision.heat_call),
+            # 0.25: the air conditioner's fan mixing the air (mixing.py).
+            "mixing": ({"on": self._mix.until is not None, "until": self._mix.until,
+                        "next_at": mixing.next_start(self._mix_settings(), self._mix), "why_not": self._mix_why,
+                        "fan": (self._mix_fan(st) if (st := self.hass.states.get(self._cooler)) else None)}
+                       if room.mix_air and self._cooler else None),
+            "mixing_state": self._mix.to_dict(),
         }
 
     @property
@@ -714,7 +727,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._frost = decision.frost_active
         self._report_sensor(decision.sensor_lost, now)
 
-        await self._command(decision)
+        running = await self._mix_pass(decision, hvac_mode, now)
+        await self._command(_replace(decision, cooler=None) if running and (
+            decision.cooler is None or decision.cooler.hvac_mode == "off") else decision)
 
         # What the boiler is asked for: radiator water whenever the radiators
         # want it, floor water only when the floor alone does.
@@ -810,6 +825,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         if current is None or current.state in ("unavailable", "unknown"):
             return
         if current.state != decision.cooler.hvac_mode:
+            self._ac_cmd_at = dt_util.utcnow().timestamp()
             await self.hass.services.async_call(
                 "climate",
                 "set_hvac_mode",
@@ -824,6 +840,86 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 {ATTR_ENTITY_ID: self._cooler, "temperature": target},
                 blocking=False,
             )
+
+    def _mix_settings(self) -> mixing.MixSettings:
+        room = self._room
+        return mixing.MixSettings(run_s=room.mix_run, every_s=room.mix_every, when=room.mix_when,
+                                  quiet_from=room.mix_quiet_from, quiet_to=room.mix_quiet_to, fan=room.mix_fan)
+
+    def _mix_fan(self, state) -> str | None:
+        """The speed to run at: the one chosen if the unit has it, else its first (lowest) listed."""
+        modes = [m for m in (state.attributes.get("fan_modes") or []) if isinstance(m, str)]
+        want = self._room.mix_fan
+        if want and want in modes:
+            return want
+        for m in ("low", "Low", "quiet", "Quiet", "silent", "Silent"):
+            if m in modes:
+                return m
+        return None
+
+    async def _mix_pass(self, decision: control.Decision, hvac_mode: str, now: float) -> bool:
+        """Start, keep or stop a run of the unit's fan alone. True while one runs."""
+        room = self._room
+        unit = self.hass.states.get(self._cooler) if self._cooler else None
+        if not room.mix_air or unit is None or unit.state in ("unavailable", "unknown"):
+            if self._mix.until is not None and unit is not None and unit.state == "fan_only":
+                await self._mix_unit("off", None, now)
+            self._mix = _replace(self._mix, until=None)
+            self._mix_why = None
+            return False
+        if "fan_only" not in (unit.attributes.get("hvac_modes") or []):
+            self._mix_why = "this air conditioner has no fan-only mode"
+            return False
+        if self._mix_from is None:
+            self._mix_from = now
+        heating_season = seasons.allowed(self.hass)[0]
+        sit = mixing.Situation(
+            window_open=self._window_since() is not None,
+            heating=bool(decision.heaters_on or decision.floor_on),
+            season=heating_season and hvac_mode in ("heat", "heat_cool"),
+            unit_free=decision.cooler is None or decision.cooler.hvac_mode == "off",
+            unit_mode=unit.state,
+            unit_changed_at=unit.last_changed.timestamp(),
+            own_at=max(self._ac_cmd_at or 0.0, self._mix_from),
+        )
+        local = dt_util.as_local(dt_util.utc_from_timestamp(now))
+        before = self._mix
+        self._mix, action, self._mix_why = mixing.step(self._mix_settings(), self._mix, sit, now, local.hour * 60 + local.minute)
+        if action == "start":
+            fan_before = unit.attributes.get("fan_mode")
+            self._mix = _replace(self._mix, fan_before=fan_before if isinstance(fan_before, str) else None)
+            await self._mix_unit("fan_only", self._mix_fan(unit), now)
+            self._mix_log(f"mixing the air for {round(room.mix_run / 60)} min")
+        elif action == "stop":
+            await self._mix_unit("off", before.fan_before, now)
+            self._mix = _replace(self._mix, fan_before=None)
+            self._mix_log("stopped mixing the air" + (f": {self._mix_why}" if self._mix_why else ""))
+        elif action == "let_go":
+            self._mix_log("stopped mixing the air: the air conditioner was taken over")
+        return self._mix.until is not None
+
+    async def _mix_unit(self, mode: str, fan: str | None, now: float) -> None:
+        self._ac_cmd_at = now
+        unit = self.hass.states.get(self._cooler)
+        if mode == "fan_only" and fan and unit is not None and unit.attributes.get("fan_mode") != fan:
+            await self.hass.services.async_call("climate", "set_hvac_mode",
+                                                {ATTR_ENTITY_ID: self._cooler, "hvac_mode": "fan_only"}, blocking=False)
+            await self.hass.services.async_call("climate", "set_fan_mode",
+                                                {ATTR_ENTITY_ID: self._cooler, "fan_mode": fan}, blocking=False)
+            return
+        if unit is None or unit.state != mode:
+            await self.hass.services.async_call("climate", "set_hvac_mode",
+                                                {ATTR_ENTITY_ID: self._cooler, "hvac_mode": mode}, blocking=False)
+        if mode == "off" and fan and unit is not None and unit.attributes.get("fan_mode") != fan:
+            await self.hass.services.async_call("climate", "set_fan_mode",
+                                                {ATTR_ENTITY_ID: self._cooler, "fan_mode": fan}, blocking=False)
+
+    def _mix_log(self, what: str) -> None:
+        if "logbook" not in self.hass.config.components:
+            return
+        from homeassistant.components.logbook import async_log_entry
+
+        async_log_entry(self.hass, self._room.name, what, domain=DOMAIN, entity_id=self.entity_id)
 
     def _schedule_retry(self, after: float | None) -> None:
         """Come back when a held change becomes allowed.
@@ -957,6 +1053,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             if last.state in self.hvac_modes:
                 self._mode = HVACMode(last.state)
             self._target = last.attributes.get("temperature") or self._target
+            self._mix = mixing.MixState.from_dict(last.attributes.get("mixing_state"))
             hold = last.attributes.get("hold")
             if isinstance(hold, dict) and isinstance(hold.get("target"), (int, float)) \
                     and (until := dt_util.parse_datetime(str(hold.get("until")))) and until > dt_util.now():

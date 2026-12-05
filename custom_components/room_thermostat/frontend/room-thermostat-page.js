@@ -52,9 +52,9 @@ const installFonts = () => {
 
 const STYLES = `
 :host{display:block;height:100%}
-.bp{--canvas:#0E1012;--surface:#171B1F;--raised:#242B33;--wash:#33200F;--ink:#F2F5F7;--muted:#949CA3;--disabled:#4A5158;--line:#2F373E;--accent:#F36D21;--accent-ink:#FF9455;--on-accent:#0E1012;--danger:#D24A3F;--ok:#34C759;--ok-wash:#12301E;--pending:#FF9500;--c-floor:#5B9BEF;--c-rad:#F36D21;--c-ac:#B58CFF;--c-hum:#4FC3C9;--c-base:#3A434C;--danger-wash:#3A1714;
+.bp{--canvas:#0E1012;--surface:#171B1F;--raised:#242B33;--wash:#33200F;--ink:#F2F5F7;--muted:#949CA3;--disabled:#4A5158;--line:#2F373E;--accent:#F36D21;--accent-ink:#FF9455;--on-accent:#0E1012;--danger:#D24A3F;--ok:#34C759;--ok-wash:#12301E;--pending:#FF9500;--c-floor:#5B9BEF;--c-rad:#F36D21;--c-ac:#B58CFF;--c-hum:#4FC3C9;--c-win:#8FA8C2;--c-mix:#7FD1A5;--c-base:#3A434C;--danger-wash:#3A1714;
 min-height:100%;background:var(--canvas);color:var(--ink);font:400 14px/1.5 Barlow,system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
-.bp.light{--canvas:#EFF1EE;--surface:#FFFFFF;--raised:#E4E7E2;--wash:#FFE4D4;--ink:#14171A;--muted:#636A65;--disabled:#A8ADA6;--line:#C7CCC6;--accent-ink:#C9560F;--on-accent:#FFFFFF;--danger:#C0392B;--ok:#147A4D;--ok-wash:#DFF7EB;--c-floor:#2E6FE0;--c-ac:#7A4FD6;--c-hum:#0F8A91;--c-base:#C9CEC8;--danger-wash:#FBE3E0}
+.bp.light{--canvas:#EFF1EE;--surface:#FFFFFF;--raised:#E4E7E2;--wash:#FFE4D4;--ink:#14171A;--muted:#636A65;--disabled:#A8ADA6;--line:#C7CCC6;--accent-ink:#C9560F;--on-accent:#FFFFFF;--danger:#C0392B;--ok:#147A4D;--ok-wash:#DFF7EB;--c-floor:#2E6FE0;--c-ac:#7A4FD6;--c-hum:#0F8A91;--c-win:#4F6A86;--c-mix:#1E8A57;--c-base:#C9CEC8;--danger-wash:#FBE3E0}
 .bp *,.bp *::before,.bp *::after{box-sizing:border-box}
 .bp{container:page / inline-size}
 .bp button,.bp input,.bp select{font-family:Barlow,system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -126,6 +126,11 @@ section{min-width:0}
 .check input{width:16px;height:16px;accent-color:#F36D21;margin:0}
 .check.off{color:var(--disabled);cursor:default}
 .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:20px}
+.form .field.wide{grid-column:1 / -1}
+.quiet{display:flex;align-items:center;gap:8px}
+.inp.time{width:104px}
+.mixrow{border-top:1px solid var(--line)}
+.status.mixing{background:color-mix(in srgb,var(--c-mix) 18%,transparent);color:var(--c-mix)}
 .form.g3f{grid-template-columns:repeat(3,minmax(0,1fr))}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field .fl{font:600 12px/1 Barlow;color:var(--muted);display:flex;align-items:center;min-height:20px}
@@ -600,6 +605,7 @@ const NEW_ROOM = {
   cool_cold_tolerance: 0.5, cool_hot_tolerance: 0.5, cool_min_on: 900, cool_min_off: 900,
   heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.3, heat_min_on: 300, heat_min_off: 300,
   valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
+  mix_air: false, mix_run: 600, mix_every: 3600, mix_when: "heating", mix_quiet_from: "23:00", mix_quiet_to: "07:00", mix_fan: null,
   extra_sensors: [], stale_minutes: 90, windows: [], window_delay_min: 1, window_pause_cooling: true,
   boost_start: 1, boost_stop: 0.3, floor: false, keep_warm: false, keep_warm_margin: 3, follow: null, towel_rail: false,
 };
@@ -754,6 +760,7 @@ const SEV = {
 };
 const FLOOR = "background:var(--c-floor)";
 const RAD = "background:var(--c-rad)";
+const MIX = "background:var(--c-mix)";
 const AC = "background:var(--c-ac)";
 const OFF_DOT = "background:var(--disabled)";
 const RATE_INFO = ["Heating rate", "How fast the room temperature is changing, measured over the last 30–60 minutes. A heated floor rises slowly, often 0.2–0.5 °C/h; radiators and the air conditioner are faster. Near zero while heating means the heat only just covers what the room loses."];
@@ -3090,6 +3097,8 @@ class RoomThermostatPage extends HTMLElement {
     if (key.startsWith("mode:")) { this.setMode(key.slice(5), value); return; }
     if (key.startsWith("hold:")) this._s.holdFor = { ...this._s.holdFor, [key.slice(5)]: value };
     if (key === "strategy" && this._draft) this._draft.cooling_strategy = value;
+    if (key === "mixfan" && this._draft) this._draft.mix_fan = value || null;
+    if (key === "mixwhen" && this._draft) this._draft.mix_when = value;
     if (key === "follow" && this._draft) { this._draft.follow = value || null; this._clearErr("follow"); this._clearErr("temperature_sensor"); }
     this._render();
   }
@@ -3601,7 +3610,9 @@ class RoomThermostatPage extends HTMLElement {
     // A towel rail has no valve: it is warm whenever the boiler heats.
     const rail = room.towel_rail === true ? { on: this._feed("boiler")?.now?.flame === true } : null;
     const win = a.window_open === true ? { since: typeof a.window_since === "number" ? a.window_since : null, paused: a.window_paused === true } : null;
-    return { floor, rads, ac, rail, win };
+    // 0.25: the air conditioner's fan mixing the air.
+    const mix = a.mixing && typeof a.mixing === "object" ? { ...a.mixing, last: a.mixing_state?.last_start ?? null } : null;
+    return { floor, rads, ac, rail, win, mix };
   }
 
   _floorWord(floor) {
@@ -3969,6 +3980,14 @@ class RoomThermostatPage extends HTMLElement {
         out.push(row(AC, "Air conditioner", "Not used for heat in this room", pill(false, "Not for heat")));
       }
     }
+    if (heat.mix) {
+      const m = heat.mix, fan = m.fan ? ` · fan ${m.fan[0].toUpperCase()}${m.fan.slice(1)}` : "";
+      const next = typeof m.last === "number" ? m.last + Number(room.mix_every ?? 3600) : null;
+      const detail = m.on && typeof m.until === "number"
+        ? `Mixing the air${fan} · ${Math.max(1, Math.round((m.until - Date.now() / 1000) / 60))} min left.${next ? ` Next run at ${hhmm(new Date(next * 1000))}.` : ""}`
+        : m.why_not ? `Not now: ${m.why_not}.` : next && next * 1000 > Date.now() ? `Next run at ${hhmm(new Date(next * 1000))}${fan}.` : `Ready${fan}.`;
+      out.push(row(MIX, "Air conditioner · mixing the air", detail, m.on ? `<span class="status mixing">Mixing</span>` : pill(false, "Waiting")));
+    }
     if (heat.rail) out.push(row(RAD, "Towel rail", "No valve · warm whenever the boiler heats", pill(false, "No valve")));
     if (heat.floor?.keepWarm && heating) {
       const safety = Number.isFinite(target) ? `${number(target + Number(room.keep_warm_margin ?? 3))} °C` : `${plainT(room.keep_warm_margin ?? 3)} °C above target`;
@@ -4110,11 +4129,33 @@ class RoomThermostatPage extends HTMLElement {
     const acHint = !hasAc ? "Needs an air conditioner above."
       : otherHeat ? "The floor or radiators stay the main heat. The air conditioner only boosts when the room is clearly below target."
         : "This room has nothing else to heat it, so the air conditioner is its heater.";
-    const acSection = `<section><div class="sl">Heat with the air conditioner</div><div class="band">
+    // 0.25: the same block mixes the air with the unit's fan alone.
+    const unit = hasAc ? this._hass?.states?.[d.cooler] : null;
+    const fanModes = (unit?.attributes?.fan_modes || []).filter((m) => typeof m === "string");
+    const canFan = !hasAc || !unit || (unit.attributes?.hvac_modes || []).includes("fan_only");
+    const mixHint = !hasAc ? "Needs an air conditioner above."
+      : !canFan ? "This air conditioner has no fan-only mode."
+        : "Warm air gathers under the ceiling. The fan alone, without heating or cooling, stirs it back down for a few minutes at a time.";
+    const mixOn = hasAc && canFan && d.mix_air === true;
+    const every = (sec) => { const m = Math.round(sec / 60); return m === 60 ? "hour" : m % 60 === 0 ? `${m / 60} h` : `${m} min`; };
+    const whenSeg = `<div class="seg" role="group" aria-label="When to mix">${[["heating", "While the room is heating"], ["always", "All day, in the heating season"]].map(([k, label]) =>
+      `<button type="button" class="${(d.mix_when || "heating") === k ? "on" : ""}" aria-pressed="${(d.mix_when || "heating") === k}" data-act="dd-pick" data-v="mixwhen|${k}">${label}</button>`).join("")}</div>`;
+    const fanOpts = [["", "Lowest it has"], ...fanModes.map((m) => [m, m[0].toUpperCase() + m.slice(1)])];
+    const rule = `${(d.mix_when || "heating") === "always" ? "All day in the heating season" : "While the radiators or the floor are heating this room"}, run the fan for ${Math.round((d.mix_run ?? 600) / 60)} min once every ${every(d.mix_every ?? 3600)}, not between ${esc(d.mix_quiet_from || "23:00")} and ${esc(d.mix_quiet_to || "07:00")}.`;
+    const acSection = `<section><div class="sl">Air conditioner</div><div class="band">
       <div class="row tall"><div class="grow"><div>Use the air conditioner for heat</div><div class="sub">${acHint}</div></div>${this._check("allow_ac_heat", d.allow_ac_heat === true, "On", { disabled: !hasAc })}</div>
       <div class="form${hasAc && otherHeat && d.allow_ac_heat === true ? "" : " dim"}">
         <div class="field"><span class="fl">Boost starts</span>${this._num("boost_start", d.boost_start ?? 1, { step: 0.1, min: 0.2, max: 3, unit: "°C below target", aria: "Boost starts below target" })}</div>
         <div class="field"><span class="fl">Boost stops</span>${this._num("boost_stop", d.boost_stop ?? 0.3, { step: 0.1, min: 0, max: 2, unit: "°C below target", aria: "Boost stops below target" })}<span class="hint">Stops before the target so the floor finishes the job without overshooting.</span></div>
+      </div>
+      <div class="row tall mixrow"><div class="grow"><div>Mix the air with its fan</div><div class="sub">${mixHint}</div></div>${this._check("mix_air", d.mix_air === true, "On", { disabled: !hasAc || !canFan })}</div>
+      <div class="form${mixOn ? "" : " dim"}">
+        <div class="field"><span class="fl">Run the fan for</span>${this._num("mix_run", d.mix_run ?? 600, { scale: 60, step: 5, min: 5, max: 60, unit: "min", aria: "Run the fan for" })}</div>
+        <div class="field"><span class="fl">Once every</span>${this._num("mix_every", d.mix_every ?? 3600, { scale: 60, step: 15, min: 15, max: 1440, unit: "min", aria: "Once every" })}</div>
+        <div class="field"><span class="fl">When</span>${whenSeg}</div>
+        <div class="field"><span class="fl">Fan speed</span>${this._dd("mixfan", fanOpts, d.mix_fan || "", { aria: "Fan speed", disabled: !mixOn })}<span class="hint">The speeds this air conditioner offers. Low is quiet and feels least like a draught.</span></div>
+        <div class="field"><span class="fl">Quiet hours: no mixing from … to …</span><span class="quiet"><input class="inp time" type="time" data-field="mix_quiet_from" value="${esc(d.mix_quiet_from || "23:00")}" aria-label="Quiet from"><span class="small">to</span><input class="inp time" type="time" data-field="mix_quiet_to" value="${esc(d.mix_quiet_to || "07:00")}" aria-label="Quiet until"></span></div>
+        <div class="field wide"><span class="fl">What it does, with these numbers</span><span>${rule}</span><span class="hint">Skipped while a window or door is open, while the air conditioner heats or cools, and for an hour after anyone changes it by hand. It never turns heating or cooling on.</span></div>
       </div>
     </div></section>`;
     const warmSection = d.floor === true ? `<section><div class="sl">Keep the floor warm</div><div class="band">
@@ -4786,7 +4827,7 @@ class RoomThermostatPage extends HTMLElement {
   _roomKpis(room, d, cmp) {
     const f = d.figures || {};
     const c = cmp ? cmp.figures || {} : null;
-    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind !== "ac").map((l) => (l.kind === "floor" ? "Floor" : "Radiators")))];
+    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind === "floor" || l.kind === "radiator").map((l) => (l.kind === "floor" ? "Floor" : "Radiators")))];
     const fromDays = f.source === "days" ? `over ${f.days} days` : "";
     const deg1 = (x) => (typeof x === "number" ? `${number(x)} °C` : "—");
     const hrs = (x) => (typeof x === "number" ? `${Math.round(x)} h` : "—");
@@ -4804,7 +4845,7 @@ class RoomThermostatPage extends HTMLElement {
   _roomRates(room, d) {
     const r = d.rates || {};
     const sign = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(2).replace(/0$/, "")}`;
-    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind !== "ac").map((l) => (l.kind === "floor" ? "the floor" : "the radiators")))];
+    const kinds = [...new Set((d.lanes || []).filter((l) => l.kind === "floor" || l.kind === "radiator").map((l) => (l.kind === "floor" ? "the floor" : "the radiators")))];
     const heatSub = r.heat ? `while ${kinds.join(" and ") || "the heating"} ${kinds.length > 1 ? "run" : kinds[0] === "the floor" ? "runs" : "run"} · ${r.heat.runs} ${r.heat.runs === 1 ? "run" : "runs"}` : "no heating run of half an hour or more in 7 days";
     const coolSub = r.cool ? `overnight${typeof r.cool.outside === "number" ? ` at ${number(r.cool.outside, 0)} °C outside` : ""} · ${r.cool.spans} ${r.cool.spans === 1 ? "night" : "nights"}` : "needs a night of two hours or more with nothing heating";
     const last = r.over?.last;
@@ -4831,9 +4872,14 @@ class RoomThermostatPage extends HTMLElement {
     const val = (pts, t) => ChartKit.at(pts, t, half * 1.01)?.[1] ?? null;
     const H = 200;
     const hy = (h) => H - ((Math.max(20, Math.min(80, h)) - 20) / 60) * H;
-    const FILL = { floor: "var(--c-floor)", ac: "var(--c-ac)", radiator: "var(--c-rad)" };
-    const lanes = (d.lanes || []).map((l) => ({ ...l, short: l.kind === "floor" ? "FLR" : l.kind === "ac" ? "AC" : "RAD",
-      name: l.kind === "floor" ? "Floor" : l.kind === "ac" ? "AC boost" : "Radiators", fill: FILL[l.kind] || FILL.radiator }));
+    const FILL = { floor: "var(--c-floor)", ac: "var(--c-ac)", radiator: "var(--c-rad)", window: "var(--c-win)", mix: "var(--c-mix)" };
+    const SHORT = { floor: "FLR", ac: "AC", window: "WIN", mix: "MIX" }, NAME = { floor: "Floor", ac: "AC boost", window: "Window or door open", mix: "Fan mixed the air" };
+    const all = (d.lanes || []).map((l) => ({ ...l, short: SHORT[l.kind] || "RAD", name: NAME[l.kind] || "Radiators", fill: FILL[l.kind] || FILL.radiator }));
+    // 0.25: windows and the fan's runs are lanes too, but not heat: each has its own Show switch.
+    const lanes = all.filter((l) => l.kind !== "window" && l.kind !== "mix");
+    const win = all.find((l) => l.kind === "window") || null, mix = all.find((l) => l.kind === "mix") || null;
+    const inSpan = (l, t) => (l?.spans || []).find(([a, b]) => a <= t && t < b) || null;
+    const within = (l, w) => (l?.spans || []).filter(([a, b]) => b > w.t0 && a < w.t1);
     const SEV_WORD = { wet: "Humidity above 70 %", dry: "Humidity below 35 %" };
     const SUB = {
       wet: "Moisture condenses on cold walls and windows at this level, and mould can start if it happens most days. Ventilate or run the extractor fan longer.",
@@ -4854,6 +4900,8 @@ class RoomThermostatPage extends HTMLElement {
       ...(hasHum ? [{ id: "hum", label: "Humidity % (right)", swc: "sw", sw: "background:var(--c-hum)" }] : []),
       { id: "out", label: "Outside °C", swc: "sw odash", sw: "" },
       { id: "heat", label: "Heating on", swc: "sw box edge", sw: "background:var(--heat-band)" },
+      ...(mix ? [{ id: "mix", label: "Fan mixed the air", swc: "sw box", sw: "background:var(--c-mix)" }] : []),
+      ...(win ? [{ id: "win", label: "Window or door open", swc: "sw box", sw: "background:var(--c-win)" }] : []),
     ];
     const extras = `${hasHum ? `<span><i class="sw box edge" style="background:var(--hum-band)"></i>40–60 % humidity</span>` : ""}${lanes.map((l) => `<span><i class="sw box" style="background:${l.fill}"></i>${esc(l.name)} ran</span>`).join("")}`;
     const chart = this._ck.html("room", {
@@ -4863,7 +4911,9 @@ class RoomThermostatPage extends HTMLElement {
         const on = (d.heating || []).reduce((s, [a, b]) => s + Math.max(0, Math.min(b, w.t1) - Math.max(a, w.t0)), 0);
         return [ts.length ? `Room ${num1(Math.min(...ts))} to ${num1(Math.max(...ts))} °C` : "No room reading in this range",
           os.length ? `outside ${num1(Math.min(...os))} to ${num1(Math.max(...os))} °C` : null,
-          `heating on ${Math.round((on / w.span) * 100)} % of the time`].filter(Boolean).join(" · ");
+          `heating on ${Math.round((on / w.span) * 100)} % of the time`,
+          win && !w.hidden.has("win") ? (() => { const m = Math.round(within(win, w).reduce((x, [a, b]) => x + Math.min(b, w.t1) - Math.max(a, w.t0), 0) / 60); return m ? `windows open ${durText(m)}` : "windows shut"; })() : null,
+          mix && !w.hidden.has("mix") ? (() => { const n = within(mix, w).length; return n ? `fan mixed ${n} ${n === 1 ? "time" : "times"}` : null; })() : null].filter(Boolean).join(" · ");
       },
       latest: " · latest",
       readout: (t, w) => {
@@ -4877,6 +4927,8 @@ class RoomThermostatPage extends HTMLElement {
         const ran = running(at);
         const heatOn = ran.length || (d.heating || []).some(([a, b]) => a <= at && at < b);
         vals.push({ k: "Heating", v: ran.length ? ran.join(" + ") : heatOn ? "on" : "off", swc: "sw box", sw: heatOn ? "background:var(--accent)" : "background:var(--disabled)" });
+        if (win && !hid.has("win")) { const o = inSpan(win, at); vals.push({ k: "Window", v: o ? `open since ${hhmm(new Date(o[0] * 1000))}` : "shut", swc: "sw box", sw: o ? "background:var(--c-win)" : "background:var(--disabled)" }); }
+        if (mix && !hid.has("mix")) { const o = inSpan(mix, at); if (o) vals.push({ k: "Fan", v: "mixing the air", swc: "sw box", sw: "background:var(--c-mix)" }); }
         return { t: at, time: RoomThermostatPage._when(at - half), vals, tail: cmp && (tempB || outB) ? `was = ${RoomThermostatPage._when(at - half - shift)}` : "" };
       },
       snapLabel: (t) => RoomThermostatPage._when(t),
@@ -4892,6 +4944,7 @@ class RoomThermostatPage extends HTMLElement {
         return `<div class="ck-p" style="height:260px">${ChartKit.ylabs(sc.ticks, RoomThermostatPage._deg)}${showHum ? ChartKit.ylabs(humTicks, (v) => `${v}%`, true) : ""}
           <svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" aria-hidden="true">
             ${hid.has("heat") ? "" : ChartKit.spans(d.heating, w, H, "var(--heat-band)")}
+            ${win && !hid.has("win") ? `<g opacity=".18">${ChartKit.spans(win.spans, w, H, "var(--c-win)")}</g>` : ""}
             ${showHum ? `<rect x="0" y="${hy(60).toFixed(1)}" width="1000" height="${(hy(40) - hy(60)).toFixed(1)}" fill="var(--hum-band)"></rect>` : ""}
             ${ChartKit.grid(sc.ticks)}${zero}
             ${tempB && !hid.has("temp") ? line(tempB, "var(--accent)", ' stroke-opacity=".35" stroke-width="1.5"') : ""}
@@ -4900,7 +4953,7 @@ class RoomThermostatPage extends HTMLElement {
             ${hid.has("target") ? "" : line(target, "var(--c-set)", ' stroke-width="1.5" stroke-dasharray="4 4"')}
             ${hid.has("temp") ? "" : line(temp, "var(--accent)", ' stroke-width="2"')}
           </svg>${nothing ? `<div class="ck-empty">Nothing recorded over this range yet.</div>` : ""}</div>
-          ${lanes.length ? `<div class="ck-lanes">${lanes.map((l) => `<div class="ck-lane"><span class="ln" title="${esc(l.name)}">${l.short}</span><svg viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">${ChartKit.spans(l.spans, w, 12, l.fill)}</svg></div>`).join("")}</div>` : ""}`;
+          ${(() => { const shown = [...lanes, ...(mix && !hid.has("mix") ? [mix] : []), ...(win && !hid.has("win") ? [win] : [])]; return shown.length ? `<div class="ck-lanes">${shown.map((l) => `<div class="ck-lane"><span class="ln" title="${esc(l.name)}">${l.short}</span><svg viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">${ChartKit.spans(l.spans, w, 12, l.fill)}</svg></div>`).join("")}</div>` : ""; })()}`;
       },
       legend, extras,
     });

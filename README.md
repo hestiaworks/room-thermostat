@@ -117,6 +117,14 @@ only when you confirm it.
   while the room is clearly below target (1.0 °C, stopping at 0.3 °C below);
   the radiators or floor keep running. **Changed in 0.22:** before, such a room
   heated with the air conditioner alone and kept its valves shut.
+- **Mix the air with its fan (0.25):** in the same Air conditioner block, the
+  unit's fan alone (fan-only mode, no heating or cooling) runs for a few
+  minutes at a time to stir warm air down from the ceiling: by default 10 min
+  once an hour while the room is heating, not between 23:00 and 07:00, at the
+  unit's lowest speed. It is skipped while a window or door is open, while the
+  unit heats or cools, and for an hour after anyone changes the unit by hand.
+  Off by default. The room's history chart shows each run (MIX) and when a
+  window or door was open (WIN).
 - **Floor rooms:** a room marked "Heated by Underfloor heating" asks Underfloor
   heating for heat, and Underfloor heating opens its loops. "Keep the floor
   warm" keeps the loop open all heating season unless the room passes target

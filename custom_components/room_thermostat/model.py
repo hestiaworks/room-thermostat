@@ -90,6 +90,14 @@ class Room:
     # two distances below target.
     boost_start: float = 1.0
     boost_stop: float = 0.3
+    # 0.25: mix the air with the air conditioner's fan alone (mixing.py). Seconds.
+    mix_air: bool = False
+    mix_run: float = 600.0
+    mix_every: float = 3600.0
+    mix_when: str = "heating"  # heating | always
+    mix_quiet_from: str = "23:00"
+    mix_quiet_to: str = "07:00"
+    mix_fan: str | None = None  # None: the unit's lowest speed
     # Heated by Underfloor heating (its loops are chosen there).
     floor: bool = False
     keep_warm: bool = False
@@ -249,6 +257,8 @@ _ROOM_NUMBERS = {
     "boost_start": (0.1, 5, "Where the boost starts"),
     "boost_stop": (0, 5, "Where the boost stops"),
     "keep_warm_margin": (0.5, 10, "The keep-warm safety margin"),
+    "mix_run": (60, 3600, "How long the fan runs"),
+    "mix_every": (600, 86400, "How often the fan runs"),
 }
 
 
@@ -294,6 +304,7 @@ def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
             return {field: words}
     for field, words in (
         ("allow_ac_heat", "Heat with the air conditioner"),
+        ("mix_air", "Mix the air with its fan"),
         ("offset_correction", "Correct the unit's setpoint"),
         ("window_pause_cooling", "Also pause cooling"),
         ("floor", "Heated by Underfloor heating"),
@@ -306,6 +317,18 @@ def room_setting_problems(data: dict[str, Any]) -> dict[str, str]:
         STRATEGY_PASSTHROUGH, STRATEGY_GATED,
     ):
         return {"cooling_strategy": "The cooling strategy must be pass-through or gating."}
+    if data.get("mix_when", "heating") not in ("heating", "always"):
+        return {"mix_when": "Mix while the room is heating, or all day in the heating season."}
+    from .mixing import minutes as _minutes
+
+    for field in ("mix_quiet_from", "mix_quiet_to"):
+        if field in data and _minutes(data[field]) is None:
+            return {field: "Quiet hours are times like 23:00."}
+    if data.get("mix_fan") is not None and not isinstance(data.get("mix_fan"), str):
+        return {"mix_fan": "Choose a fan speed from the list."}
+    if _number(data.get("mix_run", 600)) is not None and _number(data.get("mix_every", 3600)) is not None \
+            and _number(data.get("mix_run", 600)) >= _number(data.get("mix_every", 3600)):
+        return {"mix_every": "The fan must run less often than it runs for: make Once every longer than Run the fan for."}
     controls = data.get("visible_controls")
     if controls is not None and (
         not isinstance(controls, (list, tuple)) or any(c not in CONTROLS for c in controls)

@@ -298,8 +298,11 @@ async def _room_lines(hass, store, room, src, start: float, end: float, count: i
         hass, [x for x in (room.temperature_sensor, room.humidity_sensor, src["outdoor"], mine["demand"]) if x], start, end)
     heaters = list(room.heaters)
     cooler = room.cooler if room.allow_ac_heat else None
+    unit = room.cooler  # 0.25: its fan-only runs are the MIX lane, whether or not it heats
+    windows = list(room.windows)
     states = await history.async_states(
-        hass, [x for x in (mine["climate"], src["outdoor"], room.humidity_sensor, cooler, *heaters) if x], rate_start, end)
+        hass, [x for x in dict.fromkeys((mine["climate"], src["outdoor"], room.humidity_sensor, unit, *heaters, *windows)) if x],
+        rate_start, end)
 
     def _bucket(points):
         return history.bucket(points, start, end, count)
@@ -330,6 +333,18 @@ async def _room_lines(hass, store, room, src, start: float, end: float, count: i
     if getattr(room, "floor", False) and "floor" not in kinds:
         kinds["floor"] = heating
     lanes = [{"kind": kind, "spans": _spans(flags, start, end)} for kind, flags in kinds.items()]
+    # 0.25: when any window or door was open, and when the unit's fan ran alone (mixing the air).
+    if windows:
+        open_ = [False] * count
+        for w in windows:
+            pts = [(t, None if s in ("unavailable", "unknown") else 1.0 if s == "on" else 0.0) for t, s, _a in states.get(w, [])]
+            open_ = [x or bool(v) for x, v in zip(open_, _held(pts))]
+        lanes.append({"kind": "window", "spans": _spans(open_, start, end)})
+    if unit:
+        pts = [(t, None if s in ("unavailable", "unknown") else 1.0 if s == "fan_only" else 0.0) for t, s, _a in states.get(unit, [])]
+        mixed = [bool(v) for v in _held(pts)]
+        if any(mixed) or room.mix_air:
+            lanes.append({"kind": "mix", "spans": _spans(mixed, start, end)})
     ac_ran = None
     if cooler:
         pts = [(t, 1.0 if a.get("hvac_action") == "heating" else 0.0) for t, _s, a in states.get(cooler, [])]

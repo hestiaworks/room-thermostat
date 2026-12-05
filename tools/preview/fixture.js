@@ -75,6 +75,7 @@ const ROOMS = [
     heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.3,
     heat_min_on: 300, heat_min_off: 300,
     valve_travel: 180, allow_ac_heat: true, frost_temperature: 5,
+    mix_air: true, mix_run: 600, mix_every: 3600, mix_when: "heating", mix_quiet_from: "23:00", mix_quiet_to: "07:00", mix_fan: null,
   },
   {
     // From before areas (0.24): no area yet, and still called "… Thermostat". Office is suggested.
@@ -134,6 +135,8 @@ const climate = (entityId, name, roomId, extra) => [entityId, {
     window_paused: extra.windowSince != null && Date.now() / 1000 - extra.windowSince >= 60,
     ac_boosting: Boolean(extra.boosting), floor: Boolean(extra.floor), floor_demand: Boolean(extra.floor && extra.action === "heating"),
     keep_warm: Boolean(extra.keepWarm), follow: extra.follow ?? null, heat_call: extra.action === "heating",
+    // 0.25
+    mixing: extra.mixing ?? null, mixing_state: extra.mixing ? { until: extra.mixing.until, last_start: extra.mixing.until ? extra.mixing.until - 600 : Date.now() / 1000 - 1500 } : null,
   },
 }];
 const nowS = () => Date.now() / 1000;
@@ -158,7 +161,7 @@ const SOURCES = [
   ["sensor.hallway_temp", "Hallway Temp", { device_class: "temperature" }, "19.8"],
   ["sensor.porch_temp", "Porch Temp", { device_class: "temperature" }, "8.4"],
   ["climate.living_room_ac", "Living Room AC", {}, "cool"],
-  ["climate.bedroom_ac", "Bedroom AC", { hvac_action: "heating" }, "heat"],
+  ["climate.bedroom_ac", "Bedroom AC", { hvac_action: "heating", hvac_modes: ["off", "heat", "cool", "fan_only"], fan_modes: ["auto", "low", "medium", "high"], fan_mode: "auto" }, "heat"],
   ["climate.office_ac", "Office AC", {}, "cool"],
   ["valve.bedroom", "Bedroom Radiator", {}, "open"],
   ["valve.office", "Office Radiator", {}, "closed"],
@@ -232,7 +235,7 @@ const STATES = Object.fromEntries([
     detail: "Resumes when it closes. Frost protection still applies below 5 °C.", since: Math.floor(Date.now() / 1000) - 4 * 60, when: null,
   }]),
   problemSensor("storage", []),
-  climate("climate.bedroom_thermostat", "Bedroom", "bedroom", {
+  climate("climate.bedroom_thermostat", "Bedroom", "bedroom", { mixing: { on: true, until: Date.now() / 1000 + 360, next_at: null, why_not: null, fan: "low" },
     mode: "heat", temperature: 19.8, humidity: 52, target: 21,
     action: "heating", heatingSeason: true, boosting: true,
     sensors: [live("sensor.bedroom_temp", 19.8), live("sensor.bedroom_temp_2", 19.5, 42, 30)],
@@ -446,6 +449,9 @@ function roomHistory(message) {
   const floor = room.floor === true || room.heaters.some((h) => h.includes("under_floor"));
   const lanes = [{ kind: floor ? "floor" : "radiator", spans: spans(heatingFlags) }];
   if (room.allow_ac_heat && room.cooler) lanes.push({ kind: "ac", spans: spans(temp.map((t, i) => t < target[i] - 1)) });
+  // 0.25: the fan's runs (10 min each hour while heating) and the windows.
+  if (room.mix_air) lanes.push({ kind: "mix", spans: spans(heatingFlags.map((on, i) => on && Math.floor(((i / count) * days * 24 * 60)) % 60 < 10)) });
+  if ((room.windows || []).length) lanes.push({ kind: "window", spans: spans(temp.map((_, i) => { const h = ((i / count) * days * 24) % 24; return (h > 9.3 && h < 9.55) || (h > 13.1 && h < 13.3) || (h > 21.6 && h < 21.8); })) });
   const coldI = temp.indexOf(Math.min(...temp)), warmI = temp.indexOf(Math.max(...temp));
   const at = (i) => start + (i / count) * (end - start);
   const ran = heatingFlags.filter(Boolean).length * (end - start) / count / 3600;

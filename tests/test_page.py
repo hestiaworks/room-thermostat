@@ -236,7 +236,7 @@ def test_the_settings_sections_are_the_canvases(source: str):
     settings = between(source, "  roomSettings() {", "  // ---- House · Season")
     for words in ("Sensors <span class=\"est\">— the room is controlled against their average",
                   "Windows and doors <span class=\"est\">— optional · heating and cooling pause while one is open",
-                  "Heat with the air conditioner", "Keep the floor warm", "Add temperature sensor",
+                  "Air conditioner</div>", "Mix the air with its fan", "Keep the floor warm", "Add temperature sensor",
                   "Add contact sensor", "Add floor loop", "Add radiator valve", "Set air conditioner",
                   "Follow another room", "Also pause cooling", "Pause radiators and AC after",
                   "Pause floor loops after", "Change in Underfloor heating", "Wired the other way round",
