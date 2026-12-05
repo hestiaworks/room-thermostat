@@ -117,7 +117,7 @@ only when you confirm it.
   while the room is clearly below target (1.0 °C, stopping at 0.3 °C below);
   the radiators or floor keep running. **Changed in 0.22:** before, such a room
   heated with the air conditioner alone and kept its valves shut.
-- **Mix the air with its fan (0.25):** in the same Air conditioner block, the
+- **Mix the air with its fan (0.25.1):** in the same Air conditioner block, the
   unit's fan alone (fan-only mode, no heating or cooling) runs for a few
   minutes at a time to stir warm air down from the ceiling: by default 10 min
   once an hour while the room is heating, not between 23:00 and 07:00, at the
