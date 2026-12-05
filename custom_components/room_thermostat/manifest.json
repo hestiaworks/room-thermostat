@@ -2,6 +2,7 @@
   "domain": "room_thermostat",
   "name": "Room Thermostat",
   "after_dependencies": [
+    "logbook",
     "recorder"
   ],
   "codeowners": [
@@ -17,5 +18,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/hestiaworks/room-thermostat/issues",
   "requirements": [],
-  "version": "0.25.1"
+  "version": "0.25.2"
 }
