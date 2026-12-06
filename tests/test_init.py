@@ -66,9 +66,16 @@ async def test_a_lost_sensor_asks_a_human_for_help(hass: HomeAssistant, freezer)
     registry = ir.async_get(hass)
     assert registry.async_get_issue(DOMAIN, f"sensor_lost_{room_id}") is None
 
-    freezer.tick(timedelta(minutes=5))
+    # 0.26: for its first 10 min it holds its last reading, so the room is not blind yet.
+    freezer.tick(timedelta(minutes=9))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, f"sensor_lost_{room_id}") is None
+
+    for _ in range(7):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
     assert registry.async_get_issue(DOMAIN, f"sensor_lost_{room_id}") is not None
 
 

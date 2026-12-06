@@ -81,6 +81,9 @@ class Room:
     extra_sensors: tuple[str, ...] = ()
     # 90, not the canvas's 30: many battery sensors report about once an hour.
     stale_minutes: float = 90.0
+    # 0.26: a sensor that goes offline (a restart, a Zigbee hiccup) keeps its last
+    # reading this long before it counts as silent. 0 turns it off.
+    hold_minutes: float = 10.0
     # Window and door contacts (on = open). Open for window_delay_min: the
     # radiators and the air conditioner pause (cooling too, if asked).
     windows: tuple[str, ...] = ()
@@ -253,6 +256,7 @@ _ROOM_NUMBERS = {
     "parked_setpoint": (5, 35, "The parked setpoint"),
     "frost_temperature": (0, 20, "Frost protection"),
     "stale_minutes": (5, 1440, "How long a sensor may be silent"),
+    "hold_minutes": (0, 120, "How long an offline sensor keeps its last reading"),
     "window_delay_min": (0, 60, "The window pause delay"),
     "boost_start": (0.1, 5, "Where the boost starts"),
     "boost_stop": (0, 5, "Where the boost stops"),

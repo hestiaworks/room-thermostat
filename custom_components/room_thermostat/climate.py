@@ -25,6 +25,7 @@ import voluptuous as vol
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
@@ -145,21 +146,76 @@ async def async_setup_entry(
     platform.async_register_entity_service("end_hold", None, "async_end_hold")
 
 
-def sensor_readings(hass: HomeAssistant, entity_ids: list[str], stale_s: float,
-                    now: float) -> list[dict[str, Any]]:
-    """Each sensor's value, and whether it is live: a number that reported
-    within the room's silent limit. A silent one keeps its last value here,
-    for the page, but is left out of the average."""
-    out = []
-    for entity_id in entity_ids:
-        value = _number(hass, entity_id)
-        state = hass.states.get(entity_id)
-        reported = getattr(state, "last_reported", None) or (state.last_updated if state else None)
-        at = reported.timestamp() if reported else None
-        live = value is not None and at is not None and now - at < stale_s
+# A Min/Max helper of these kinds is read through its sensors, so that one of
+# them going offline is seen (and held) rather than hidden: the helper itself
+# just carries on with whatever is left, which looks like a real reading.
+HELPER_KINDS = ("mean", "median")
+
+
+def helper_members(hass: HomeAssistant, entity_id: str) -> tuple[str, list[str]] | None:
+    """(kind, sensors) of a Min/Max helper made in the UI, or None."""
+    entry_id = getattr(er.async_get(hass).async_get(entity_id), "config_entry_id", None)
+    entry = hass.config_entries.async_get_entry(entry_id) if entry_id else None
+    if entry is None or entry.domain != "min_max":
+        return None
+    kind, ids = entry.options.get("type"), entry.options.get("entity_ids")
+    if kind not in HELPER_KINDS or not isinstance(ids, (list, tuple)) or len(ids) < 2:
+        return None
+    return kind, [str(x) for x in ids]
+
+
+def _one(hass: HomeAssistant, entity_id: str, stale_s: float, now: float, hold_s: float,
+         memory: dict[str, list] | None) -> dict[str, Any]:
+    """One sensor: live, holding its last reading while briefly offline, or silent."""
+    value = _number(hass, entity_id)
+    state = hass.states.get(entity_id)
+    if value is not None:
+        if memory is not None:
+            memory[entity_id] = [value, None]
+        reported = getattr(state, "last_reported", None) or state.last_updated
+        live = now - reported.timestamp() < stale_s
         # No report time here: it moves with every report, and the recorder
         # would write the thermostat each time. The page reads it from the sensor.
-        out.append({"entity_id": entity_id, "value": value, "live": live})
+        return {"entity_id": entity_id, "value": value, "live": live, "state": "live" if live else "silent"}
+    held = memory.get(entity_id) if memory is not None else None
+    if held is not None and hold_s > 0:
+        if held[1] is None:
+            held[1] = now  # offline from now
+        if now - held[1] < hold_s:
+            return {"entity_id": entity_id, "value": held[0], "live": True, "state": "holding",
+                    "offline_since": held[1], "until": held[1] + hold_s}
+    return {"entity_id": entity_id, "value": None, "live": False, "state": "silent"}
+
+
+def sensor_readings(hass: HomeAssistant, entity_ids: list[str], stale_s: float,
+                    now: float, hold_s: float = 0.0,
+                    memory: dict[str, list] | None = None) -> list[dict[str, Any]]:
+    """Each sensor's value, and whether it is live: a number that reported
+    within the room's silent limit. A silent one keeps its last value here,
+    for the page, but is left out of the average.
+
+    With a memory, a sensor that goes offline keeps its last reading for hold_s
+    ("holding"), and a Min/Max helper is worked out from its own sensors, each
+    held the same way."""
+    out = []
+    for entity_id in entity_ids:
+        members = helper_members(hass, entity_id) if memory is not None else None
+        if members is None:
+            out.append(_one(hass, entity_id, stale_s, now, hold_s, memory))
+            continue
+        kind, ids = members
+        parts = [_one(hass, m, stale_s, now, hold_s, memory) for m in ids]
+        values = sorted(p["value"] for p in parts if p["live"] and p["value"] is not None)
+        value = None
+        if values:
+            mid = len(values) // 2
+            value = (values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2) if kind == "median" \
+                else sum(values) / len(values)
+            value = round(value, 2)
+        states = {p["state"] for p in parts}
+        state = "live" if states == {"live"} else "holding" if value is not None else "silent"
+        out.append({"entity_id": entity_id, "value": value, "live": value is not None, "state": state,
+                    "kind": kind, "members": parts})
     return out
 
 
@@ -234,6 +290,9 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
         self._frost = False
         self._retry: Callable[[], None] | None = None
         self._lost_since: float | None = None
+        # Each sensor's last reading, [value, offline since or None]: a sensor that
+        # goes offline keeps it for the room's hold_minutes (sensor_readings).
+        self._held: dict[str, list] = {}
         # A target set by hand while the schedule runs: {"target", "until" (ISO)}.
         self._hold: dict[str, Any] | None = None
         # Whether the hold ends at the next change (re-worked when the schedule is edited).
@@ -291,7 +350,7 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
 
     def _readings(self) -> list[dict[str, Any]]:
         return sensor_readings(self.hass, self._sensors, self._room.stale_minutes * 60.0,
-                               dt_util.utcnow().timestamp())
+                               dt_util.utcnow().timestamp(), self._room.hold_minutes * 60.0, self._held)
 
     def _window_since(self) -> float | None:
         """When the first open window or door opened, or None while all are shut."""
@@ -1054,6 +1113,13 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 self._mode = HVACMode(last.state)
             self._target = last.attributes.get("temperature") or self._target
             self._mix = mixing.MixState.from_dict(last.attributes.get("mixing_state"))
+            # The readings from before the restart: a sensor still offline as it
+            # starts holds the one it had (sensor_readings).
+            for r in last.attributes.get("sensors") or []:
+                for x in [r, *(r.get("members") or [])] if isinstance(r, dict) else []:
+                    if (isinstance(x, dict) and isinstance(x.get("value"), (int, float))
+                            and x.get("live") is not False and x.get("state", "live") != "silent"):
+                        self._held.setdefault(str(x.get("entity_id")), [float(x["value"]), None])
             hold = last.attributes.get("hold")
             if isinstance(hold, dict) and isinstance(hold.get("target"), (int, float)) \
                     and (until := dt_util.parse_datetime(str(hold.get("until")))) and until > dt_util.now():

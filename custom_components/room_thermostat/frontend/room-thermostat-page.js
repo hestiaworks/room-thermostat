@@ -100,6 +100,9 @@ section{min-width:0}
 .status.online{background:var(--ok-wash);color:var(--ok)}
 .status.waiting{background:var(--wash);color:var(--pending)}
 .status.offline{background:var(--raised);color:var(--muted)}
+.status.holding{background:color-mix(in srgb,var(--c-return) 16%,transparent);color:var(--c-return)}
+.row.smember{padding-left:40px;background:var(--canvas)}
+.row.smember > .grow{border-left:1px solid var(--line);padding-left:12px}
 .grid{display:grid;gap:1px;background:var(--line);border:1px solid var(--line)}
 .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -606,10 +609,11 @@ const NEW_ROOM = {
   heat_cold_tolerance: 0.3, heat_hot_tolerance: 0.3, heat_min_on: 300, heat_min_off: 300,
   valve_travel: 180, allow_ac_heat: false, frost_temperature: 5,
   mix_air: false, mix_run: 600, mix_every: 3600, mix_when: "heating", mix_quiet_from: "23:00", mix_quiet_to: "07:00", mix_fan: null,
-  extra_sensors: [], stale_minutes: 90, windows: [], window_delay_min: 1, window_pause_cooling: true,
+  extra_sensors: [], stale_minutes: 90, hold_minutes: 10, windows: [], window_delay_min: 1, window_pause_cooling: true,
   boost_start: 1, boost_stop: 0.3, floor: false, keep_warm: false, keep_warm_margin: 3, follow: null, towel_rail: false,
 };
 /** The canvas's explainers (INFO.stale, INFO.window), with this house's numbers and what the room really does. */
+const HOLD_INFO = ["Offline sensor", "A restart or a Zigbee hiccup can take a sensor offline for a few seconds. For this long it keeps its last reading, so the room's temperature doesn't jump. A helper that combines sensors is read through each of them, so this works inside it too. 0 turns it off."];
 const STALE_INFO = ["Silent sensor", "A sensor that has not reported for this long is left out of the room average. If every sensor in the room is silent, the room has no reading: its heating runs 10 min in every hour so nothing can freeze, and the room shows a critical problem."];
 const windowInfo = (mins, floorMins) => ["Window pause", `Radiators and the air conditioner pause after a window has been open ${mins === 1 ? "about a minute" : `${plainT(mins)} min`}, so walking through a door does not count.${floorMins == null ? "" : ` Floor loops wait longer (${plainT(floorMins)} min): the floor keeps giving off heat for hours anyway, so closing a loop for a short airing saves almost nothing.`} Everything resumes when the window closes.`];
 /** Underfloor heating's own page, where its loops and its floor window delay are changed. */
@@ -4241,9 +4245,37 @@ class RoomThermostatPage extends HTMLElement {
     const ok = st && !["unavailable", "unknown"].includes(st.state) && Number.isFinite(Number(st.state));
     const reported = known?.last_reported ?? (st ? Date.parse(st.last_reported || st.last_updated || st.last_changed || "") / 1000 : null);
     const silentFor = Number.isFinite(reported) ? Date.now() / 1000 - reported : null;
+    const remove = `<button type="button" class="btn sm quiet" data-act="sensor-drop" data-v="${esc(id)}" aria-label="Remove ${esc(id)}">Remove</button>`;
+    if (known?.members) {
+      // A helper read through its own sensors: each shows whether it counts.
+      const name = st?.attributes?.friendly_name || id;
+      const head = `<div class="row"><div class="grow"><div>${esc(name)}</div><span class="id" title="${esc(id)}">${esc(id)}</span><div class="sub">A helper of ${known.members.length} sensors. Room Thermostat reads each one, so it can tell when one goes offline.</div></div><span class="val">${known.value != null ? `${number(known.value)} °C` : "no reading"}</span>${this._sensorPill(known.state)}${remove}</div>`;
+      return head + known.members.map((m) => this._memberRow(m)).join("");
+    }
+    if (known?.state === "holding") {
+      return `<div class="row"><div class="grow"><span class="id" title="${esc(id)}">${esc(id)}</span><div class="sub">${esc(this._holdText(known))}</div></div><span class="val">${number(known.value)} °C</span>${this._sensorPill("holding")}${remove}</div>`;
+    }
     const isLive = known ? known.live === true && ok : ok && (silentFor == null || silentFor < Number(d.stale_minutes ?? 90) * 60);
     const value = ok ? `${number(st.state)} °C${!isLive && silentFor != null ? ` · ${durText(Math.round(silentFor / 60))} ago` : ""}` : "no reading";
-    return `<div class="row"><span class="id grow" title="${esc(id)}">${esc(id)}</span><span class="val">${esc(value)}</span><span class="status ${isLive ? "online" : "waiting"}">${isLive ? "Live" : "Silent"}</span><button type="button" class="btn sm quiet" data-act="sensor-drop" data-v="${esc(id)}" aria-label="Remove ${esc(id)}">Remove</button></div>`;
+    return `<div class="row"><span class="id grow" title="${esc(id)}">${esc(id)}</span><span class="val">${esc(value)}</span><span class="status ${isLive ? "online" : "waiting"}">${isLive ? "Live" : "Silent"}</span>${remove}</div>`;
+  }
+
+  _sensorPill(state) {
+    const [cls, word] = { live: ["online", "Live"], holding: ["holding", "Holding"] }[state] || ["waiting", "Silent"];
+    return `<span class="status ${cls}">${word}</span>`;
+  }
+
+  _holdText(r) {
+    const at = (t) => { const x = new Date(t * 1000); return `${hhmm(x)}:${pad2(x.getSeconds())}`; };
+    return `Offline since ${at(r.offline_since)} · its last reading counts until ${hhmm(new Date(r.until * 1000))}`;
+  }
+
+  /** One sensor inside a helper. */
+  _memberRow(m) {
+    const st = this._hass?.states?.[m.entity_id];
+    const name = st?.attributes?.friendly_name || m.entity_id;
+    const sub = m.state === "holding" ? this._holdText(m) : m.state === "live" ? "reporting" : "offline · left out of the average";
+    return `<div class="row smember"><div class="grow"><div>${esc(name)}</div><div class="sub">${esc(sub)}</div></div><span class="val">${m.value != null ? `${number(m.value)} °C` : "—"}</span>${this._sensorPill(m.state)}<span class="btn sm quiet" aria-hidden="true" style="visibility:hidden">Remove</span></div>`;
   }
 
   /** Sensors: the room is controlled against the average of those that report. */
@@ -4255,10 +4287,12 @@ class RoomThermostatPage extends HTMLElement {
     const others = (this._rooms || []).filter((x) => x.id !== d.id && x.temperature_sensor);
     const follow = ids.length ? "" : `<div class="row tall"><div class="grow"><div>Follow another room</div><div class="sub">This room has no sensor. Its heat runs whenever the room it follows calls for heat.</div>${err("follow")}</div>${
       this._dd("follow", [["", "Don't follow"], ...others.map((x) => [x.id, x.name])], d.follow || "", { aria: "Room to follow", right: true })}</div>`;
+    const hold = ids.length ? `<div class="row"><div class="grow small ilbl">A sensor that goes offline keeps its last reading for${this._info("hold", HOLD_INFO[0], HOLD_INFO[1])}</div>${
+      this._num("hold_minutes", d.hold_minutes ?? 10, { step: 1, min: 0, max: 120, unit: "min", aria: "Offline sensor keeps its reading for" })}</div>` : "";
     const stale = ids.length ? `<div class="row"><div class="grow small ilbl">A sensor silent for longer than this drops out of the average${this._info("stale", STALE_INFO[0], STALE_INFO[1])}</div>${
       this._num("stale_minutes", d.stale_minutes ?? 90, { step: 5, min: 10, max: 720, unit: "min", aria: "Sensor silent after" })}</div>` : "";
     return `<section><div class="sl">Sensors <span class="est">— the room is controlled against their average</span></div><div class="band">
-      ${rows}${follow}${stale}
+      ${rows}${follow}${hold}${stale}
       <div class="row">${this._pickBtn("sensor", "sensors", null, "Add temperature sensor")}<span class="spacer"></span><span class="small">Humidity</span><span class="id" title="${esc(d.humidity_sensor || "")}">${esc(d.humidity_sensor || "none")}</span>${this._pickBtn("hum", "humidity_sensor", d.humidity_sensor, d.humidity_sensor ? "Change" : "Choose")}${err("temperature_sensor")}${err("extra_sensors")}</div>
       ${this._pickerPanel("sensor", "sensors", null, "sensor")}
       ${this._pickerPanel("hum", "humidity_sensor", d.humidity_sensor, "hum", { clearable: true, none: "No humidity sensor" })}
