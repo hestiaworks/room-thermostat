@@ -510,6 +510,8 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
             "ac_boosting": bool(decision and decision.ac_boosting),
             "floor": room.floor,
             "floor_demand": bool(decision and decision.floor_on),
+            # 0.27: kept across a restart, so a room inside its band carries on as it was.
+            "heaters_on": bool(decision and decision.heaters_on),
             "keep_warm": room.keep_warm and room.floor,
             "follow": self._following,
             "heat_call": bool(decision and decision.heat_call),
@@ -1113,6 +1115,11 @@ class RoomThermostat(ClimateEntity, RestoreEntity):
                 self._mode = HVACMode(last.state)
             self._target = last.attributes.get("temperature") or self._target
             self._mix = mixing.MixState.from_dict(last.attributes.get("mixing_state"))
+            # 0.27: the heat calls from before the restart. Without them a room
+            # between its start and stop points waited for the start point again.
+            if last.state == HVACMode.HEAT:
+                self._state = _replace(self._state, heaters_on=last.attributes.get("heaters_on") is True,
+                                       floor_on=last.attributes.get("floor_demand") is True)
             # The readings from before the restart: a sensor still offline as it
             # starts holds the one it had (sensor_readings).
             for r in last.attributes.get("sensors") or []:
